@@ -1,4 +1,3 @@
-//! Save a cached track into the Music folder, with its tags.
 use crate::stream;
 use lofty::{config::WriteOptions, prelude::*, probe::Probe, tag::Tag};
 use serde_json::Value;
@@ -14,7 +13,6 @@ fn clean(s: &str) -> String {
     c.trim().trim_end_matches('.').chars().take(100).collect()
 }
 
-/// Download (or reuse the cache of) one track and copy it to `Music\Cloudify`.
 pub fn save(track: &Value) -> Result<PathBuf, String> {
     let id = track["id"].as_str().ok_or("no id")?;
     let (title, artist, album) = (
@@ -34,7 +32,7 @@ pub fn save(track: &Value) -> Result<PathBuf, String> {
         n += 1;
     }
     std::fs::copy(&src, &dest).map_err(|e| e.to_string())?;
-    // tags are best effort: the file plays without them
+    // best effort: the file plays without tags
     let _ = (|| -> Result<(), lofty::error::LoftyError> {
         let mut f = Probe::open(&dest)?.read()?;
         if f.primary_tag().is_none() {

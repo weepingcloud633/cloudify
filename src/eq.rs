@@ -1,5 +1,4 @@
-//! Six-band equalizer (Swiftify's bands: 60, 150, 400, 1k, 2.4k and 15k Hz, peaking filters,
-//! Q 0.9, plus or minus 12 dB) applied to the decoded samples just before the output.
+//! Swiftify's bands: Q 0.9, plus or minus 12 dB.
 use rodio::Source;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -11,15 +10,13 @@ const MAX_DB: f32 = 12.0;
 
 static GAINS: [AtomicU32; BANDS] = [const { AtomicU32::new(0) }; BANDS];
 static GEN: AtomicU32 = AtomicU32::new(1);
-static PRE: AtomicU32 = AtomicU32::new(0); // preamp in dB, as f32 bits
+static PRE: AtomicU32 = AtomicU32::new(0); // dB, as f32 bits
 
-/// Overall gain before the bands, in dB (plus or minus 12).
 pub fn set_preamp(db: f32) {
     PRE.store(if db.is_finite() { db.clamp(-12.0, 12.0) } else { 0.0 }.to_bits(), Ordering::Relaxed);
     GEN.fetch_add(1, Ordering::Release);
 }
 
-/// Set the six gains in dB (clamped to plus or minus 12); the playing track follows at once.
 pub fn set(gains: &[f32]) {
     for (i, slot) in GAINS.iter().enumerate() {
         let g = gains.get(i).copied().unwrap_or(0.0);
@@ -33,7 +30,7 @@ fn gains() -> [f32; BANDS] {
     std::array::from_fn(|i| f32::from_bits(GAINS[i].load(Ordering::Relaxed)))
 }
 
-/// RBJ cookbook peaking filter, normalised: [b0, b1, b2, a1, a2].
+/// RBJ cookbook, normalised: [b0, b1, b2, a1, a2]
 fn peaking(freq: f32, sr: f32, db: f32) -> [f32; 5] {
     let a = 10f32.powf(db / 40.0);
     let w = 2.0 * std::f32::consts::PI * (freq / sr).min(0.49);
@@ -73,7 +70,7 @@ impl<S: Source<Item = f32>> Eq<S> {
         for i in 0..BANDS {
             self.coef[i] = peaking(FREQ[i], self.rate, g[i]);
         }
-        // leave room for the boost so loud tracks do not clip
+        // headroom, so boosts do not clip
         let top = g.iter().cloned().fold(0.0f32, f32::max);
         self.headroom = 10f32.powf((pre - top * 0.6) / 20.0);
     }
@@ -138,7 +135,7 @@ mod tests {
 
     #[test]
     fn boost_raises_gain_at_centre() {
-        // |H| at the centre frequency of a +6 dB peak is about 2x
+        // +6 dB is about 2x
         let c = peaking(1000.0, 48000.0, 6.0);
         let w = 2.0 * std::f32::consts::PI * 1000.0 / 48000.0;
         let (re, im) = (|a: f32, b: f32, c2: f32| (a + b * w.cos() + c2 * (2.0 * w).cos(), -(b * w.sin() + c2 * (2.0 * w).sin())))(c[0], c[1], c[2]);

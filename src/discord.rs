@@ -1,5 +1,4 @@
-//! Discord Rich Presence over Discord's local pipe (`\\.\pipe\discord-ipc-N`).
-//! It needs the Application ID of a Discord application the user created.
+//! Needs the user's own Discord Application ID.
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
@@ -26,7 +25,7 @@ fn tx() -> &'static Mutex<Sender<Presence>> {
                 let mut pipe: Option<(File, String)> = None;
                 let mut next_try = std::time::Instant::now();
                 while let Ok(mut p) = rx.recv() {
-                    // only the latest update matters
+                    // only the latest matters
                     while let Ok(newer) = rx.try_recv() {
                         p = newer;
                     }
@@ -67,7 +66,7 @@ fn connect(app_id: &str) -> Option<File> {
         if f.write_all(&frame(0, &json!({"v": 1, "client_id": app_id}))).is_err() {
             continue;
         }
-        // Discord answers the handshake; a reader thread then keeps the pipe drained
+        // keeps the pipe drained
         let mut head = [0u8; 8];
         if f.read_exact(&mut head).is_err() {
             continue;

@@ -1,6 +1,6 @@
-; Cloudify installer, by weepingcloud
+﻿; Cloudify installer, by weepingcloud
 #define AppName "Cloudify"
-#define AppVersion "0.18.2"
+#define AppVersion "0.19.0"
 #define Publisher "weepingcloud"
 
 [Setup]

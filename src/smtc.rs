@@ -1,5 +1,3 @@
-//! The Windows media overlay (volume-key flyout, lock screen, Bluetooth buttons): title, artist,
-//! cover and the play / pause / next / previous buttons, through SystemMediaTransportControls.
 use std::sync::Mutex;
 use windows::core::HSTRING;
 use windows::Foundation::{TypedEventHandler, Uri};
@@ -9,12 +7,12 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
 struct Holder(SystemMediaTransportControls);
-// the controls object is agile: it may be used from any thread
+// agile: usable from any thread
 unsafe impl Send for Holder {}
 
 static SMTC: Mutex<Option<Holder>> = Mutex::new(None);
 
-/// Attach to the window and report button presses as "playpause", "next" or "prev".
+/// reports "playpause", "next" or "prev"
 pub fn start(hwnd: isize, on_action: impl Fn(&'static str) + Send + Sync + 'static) -> Result<(), String> {
     let run = || -> windows::core::Result<()> {
         let interop: ISystemMediaTransportControlsInterop = windows::core::factory::<SystemMediaTransportControls, ISystemMediaTransportControlsInterop>()?;
@@ -41,7 +39,6 @@ pub fn start(hwnd: isize, on_action: impl Fn(&'static str) + Send + Sync + 'stat
     run().map_err(|e| e.to_string())
 }
 
-/// Show the song and whether it is playing.
 pub fn update(title: &str, artist: &str, thumb: &str, playing: bool) {
     let g = SMTC.lock().unwrap();
     let Some(h) = g.as_ref() else { return };
@@ -49,6 +46,7 @@ pub fn update(title: &str, artist: &str, thumb: &str, playing: bool) {
     let _ = (|| -> windows::core::Result<()> {
         s.SetPlaybackStatus(if playing { MediaPlaybackStatus::Playing } else { MediaPlaybackStatus::Paused })?;
         let du = s.DisplayUpdater()?;
+        du.ClearAll()?; // else the last cover stays
         du.SetType(MediaPlaybackType::Music)?;
         let mp = du.MusicProperties()?;
         mp.SetTitle(&HSTRING::from(title))?;

@@ -27,13 +27,16 @@
 | **Artist and album pages** | Top songs and albums for any artist; open an album to play it. |
 | **Immersive player** | Full-window player with a spectrum ring around the cover, a blurred backdrop in the cover's colors, synced lyrics, an up-next queue, a sleep timer and a sound panel. True fullscreen (F11) that hides the controls when the mouse rests. |
 | **Sound** | Six-band equalizer with 22 presets and your own, preamp, playback speed, pitch, volume normalization, crossfade and gapless playback, and an output device picker. |
-| **Playlists** | Create, edit and pin playlists. Pick a cover photo or a generated design. Find and remove duplicates, hide songs in one playlist. |
+| **Playlists** | Create, edit and pin playlists, and search for songs to add right inside one. Pick a cover photo or a generated design. Find and remove duplicates, hide songs in one playlist. |
 | **Import and export** | Import from a YouTube or Spotify link, from Spotify through the built-in Exportify window, from a CSV, or from a share code. Export a playlist as a share code or a `.cloud` file. |
 | **Daily mixes** | Six mixes every day, built from the songs you like and play. Dislike a song or exclude it from your taste profile and it stays out of your mixes. |
+| **New releases** | Albums and singles of this year and the last by the artists you play most. |
+| **Mini player** | A small window that stays on top (Ctrl+M). |
+| **Plugins** | Small scripts you install yourself. They run in a sandbox: no files, no internet, and only the permissions you approve. [Write one](docs/plugins.md). |
 | **Stats** | Listening time, the last 14 days, top songs and top artists. |
 | **Local files** | Scan your Music folder (or any folder) and play mp3, flac, ogg, wav and m4a files. |
 | **Offline mode** | Plays only what is downloaded or on your computer. |
-| **Everywhere in Windows** | Notification-area icon, open on startup, media keys and the Windows media overlay, optional Discord Rich Presence. |
+| **Everywhere in Windows** | Notification-area icon, taskbar buttons, open on startup, media keys and the Windows media overlay, optional Discord Rich Presence. |
 | **Themes and languages** | 58 color themes (dark, light, AMOLED) or follow the album art. English, Spanish, French, German, Portuguese, Russian and Arabic. |
 | **Auto-update** | Checks GitHub for a new version and installs it for you. |
 

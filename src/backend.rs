@@ -3,7 +3,7 @@ use core::pin::Pin;
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use serde_json::{json, Value};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -23,9 +23,6 @@ pub mod qobject {
         fn play(self: Pin<&mut Backend>, vid: &QString);
         #[qinvokable]
         fn palette(self: Pin<&mut Backend>, url: &QString);
-        #[qinvokable]
-        #[cxx_name = "streamUrl"]
-        fn stream_url(self: &Backend, vid: &QString) -> QString;
         #[qinvokable]
         fn library(self: &Backend) -> QString;
         #[qinvokable]
@@ -91,6 +88,44 @@ pub mod qobject {
         #[cxx_name = "setFullscreen"]
         fn set_fullscreen(self: &Backend, on: bool) -> bool;
         #[qinvokable]
+        #[cxx_name = "startPlugins"]
+        fn start_plugins(self: Pin<&mut Backend>);
+        #[qsignal]
+        #[cxx_name = "pluginAction"]
+        fn plugin_action(self: Pin<&mut Backend>, json: QString);
+        #[qinvokable]
+        fn plugins(self: &Backend) -> QString;
+        #[qinvokable]
+        #[cxx_name = "pluginInspect"]
+        fn plugin_inspect(self: &Backend, path: &QString) -> QString;
+        #[qinvokable]
+        #[cxx_name = "pluginInstall"]
+        fn plugin_install(self: &Backend) -> QString;
+        #[qinvokable]
+        #[cxx_name = "pluginEnable"]
+        fn plugin_enable(self: &Backend, id: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "pluginRemove"]
+        fn plugin_remove(self: &Backend, id: &QString);
+        #[qinvokable]
+        #[cxx_name = "pluginsReload"]
+        fn plugins_reload(self: &Backend);
+        #[qinvokable]
+        #[cxx_name = "pluginTrack"]
+        fn plugin_track(self: &Backend, track: &QString);
+        #[qinvokable]
+        #[cxx_name = "pluginPlaying"]
+        fn plugin_playing(self: &Backend, playing: bool);
+        #[qinvokable]
+        #[cxx_name = "pluginCommand"]
+        fn plugin_command(self: &Backend, plugin: &QString, command: &QString, track: &QString);
+        #[qinvokable]
+        #[cxx_name = "newReleases"]
+        fn new_releases(self: Pin<&mut Backend>, force: bool);
+        #[qsignal]
+        #[cxx_name = "releasesReady"]
+        fn releases_ready(self: Pin<&mut Backend>, json: QString);
+        #[qinvokable]
         #[cxx_name = "startTray"]
         fn start_tray(self: Pin<&mut Backend>);
         #[qinvokable]
@@ -144,6 +179,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "hideInPlaylist"]
         fn hide_in_playlist(self: &Backend, playlist: &QString, song: &QString, on: bool);
+        #[qinvokable]
+        #[cxx_name = "removeAt"]
+        fn remove_at(self: &Backend, id: &QString, places: &QString);
         #[qinvokable]
         #[cxx_name = "removeFromPlaylist"]
         fn remove_from_playlist(self: &Backend, id: &QString, song: &QString);
@@ -269,6 +307,9 @@ pub mod qobject {
         #[cxx_name = "styleWindow"]
         fn style_window(self: &Backend);
         #[qinvokable]
+        #[cxx_name = "roundWindow"]
+        fn round_window(self: &Backend, title: &QString);
+        #[qinvokable]
         #[cxx_name = "trimMemory"]
         fn trim_memory(self: &Backend);
         #[qinvokable]
@@ -320,7 +361,7 @@ pub mod qobject {
         fn palette_ready(self: Pin<&mut Backend>, url: QString, color: QString);
         #[qsignal]
         #[cxx_name = "playReady"]
-        fn play_ready(self: Pin<&mut Backend>, vid: QString, url: QString);
+        fn play_ready(self: Pin<&mut Backend>, vid: QString);
         #[qsignal]
         #[cxx_name = "playFailed"]
         fn play_failed(self: Pin<&mut Backend>, vid: QString, message: QString);
@@ -338,11 +379,6 @@ pub mod qobject {
 #[derive(Default)]
 pub struct BackendRust;
 
-fn port() -> u16 {
-    static P: OnceLock<u16> = OnceLock::new();
-    *P.get_or_init(stream::serve)
-}
-
 fn q(s: &str) -> QString {
     QString::from(s)
 }
@@ -351,9 +387,15 @@ fn parse(s: &QString) -> Value {
     serde_json::from_str(&s.to_string()).unwrap_or(Value::Null)
 }
 
-/// The handle of this app's visible top-level window (0 before it exists).
+/// 0 before the window exists
 pub fn main_hwnd() -> isize {
     use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
+    // remembered: later the mini player would be found instead
+    static MAIN: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+    let known = MAIN.load(std::sync::atomic::Ordering::Relaxed);
+    if known != 0 {
+        return known;
+    }
     unsafe extern "system" fn each(hwnd: windows_sys::Win32::Foundation::HWND, out: isize) -> i32 {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
@@ -367,6 +409,7 @@ pub fn main_hwnd() -> isize {
     unsafe {
         EnumWindows(Some(each), &mut found as *mut isize as isize);
     }
+    MAIN.store(found, std::sync::atomic::Ordering::Relaxed);
     found
 }
 
@@ -378,8 +421,8 @@ impl qobject::Backend {
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let out = match ytm::search_songs(&query) {
-                Ok(v) => json!({"ok": true, "items": v}),
-                Err(e) => json!({"ok": false, "error": e}),
+                Ok(v) => json!({"ok": true, "q": query, "items": v}),
+                Err(e) => json!({"ok": false, "q": query, "error": e}),
             };
             let _ = qt.queue(move |mut b| b.as_mut().searched(q(&out.to_string())));
         });
@@ -389,13 +432,12 @@ impl qobject::Backend {
         let vid = vid.to_string();
         let qt = self.qt_thread();
         if vid.starts_with("local:") {
-            let _ = qt.queue(move |mut b| b.as_mut().play_ready(q(&vid), q("")));
+            let _ = qt.queue(move |mut b| b.as_mut().play_ready(q(&vid)));
             return;
         }
         std::thread::spawn(move || {
             let res = stream::prepare(&vid);
             if let Ok(t) = &res {
-                // analyse the spectrum once the file is fully cached
                 let (t, v) = (t.clone(), vid.clone());
                 std::thread::spawn(move || {
                     if let Ok((p, _)) = stream::wait_done(&t) {
@@ -404,10 +446,7 @@ impl qobject::Backend {
                 });
             }
             let _ = qt.queue(move |mut b| match res {
-                Ok(_) => {
-                    let url = format!("http://127.0.0.1:{}/s/{}", port(), vid);
-                    b.as_mut().play_ready(q(&vid), q(&url));
-                }
+                Ok(_) => b.as_mut().play_ready(q(&vid)),
                 Err(e) => b.as_mut().play_failed(q(&vid), q(&e)),
             });
         });
@@ -481,7 +520,6 @@ impl qobject::Backend {
         q(&crate::audio::poll())
     }
 
-    /// A Spotify playlist, album or song link: read its songs, then match each on YouTube Music.
     pub fn import_spotify(self: Pin<&mut Self>, url: &QString, name: &QString) {
         let url = url.to_string().trim().to_string();
         let st = crate::settings::get();
@@ -497,7 +535,6 @@ impl qobject::Backend {
         run_import_with(self, String::new(), name, Some(loader));
     }
 
-    /// Today's six mixes: from disk when they are fresh, otherwise built in the background.
     pub fn make_mixes(self: Pin<&mut Self>, force: bool) {
         let qt = self.qt_thread();
         std::thread::spawn(move || {
@@ -525,7 +562,6 @@ impl qobject::Backend {
         q(&crate::ytm_more::watch_poll().to_string())
     }
 
-    /// Songs, albums and artists from YouTube Music, plus Spotify when keys are set.
     pub fn search_all(self: Pin<&mut Self>, query: &QString) {
         let query = query.to_string();
         let qt = self.qt_thread();
@@ -558,7 +594,6 @@ impl qobject::Backend {
         });
     }
 
-    /// Find the YouTube Music song for a Spotify result (title, artist and length).
     pub fn match_track(self: Pin<&mut Self>, track: &QString) {
         let t = parse(track);
         let qt = self.qt_thread();
@@ -598,7 +633,7 @@ impl qobject::Backend {
         stream::prefetch(&vid.to_string());
     }
 
-    /// What was playing when the app closed: `{queue, qi, pos}` (empty object if none).
+    /// `{queue, qi, pos}`, or {}
     pub fn load_session(&self) -> QString {
         let f = crate::profiles::dir().join("session.json");
         q(&std::fs::read_to_string(f).unwrap_or_else(|_| "{}".into()))
@@ -612,36 +647,24 @@ impl qobject::Backend {
         }
     }
 
-    /// Give the frameless window Windows 11's rounded corners and a drop shadow.
     pub fn style_window(&self) {
         use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
         use windows_sys::Win32::UI::Controls::MARGINS;
-        use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible};
-        unsafe extern "system" fn each(hwnd: windows_sys::Win32::Foundation::HWND, out: isize) -> i32 {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, &mut pid);
-            if pid == std::process::id() && IsWindowVisible(hwnd) != 0 {
-                *(out as *mut isize) = hwnd as isize;
-                return 0;
-            }
-            1
-        }
+        let found = main_hwnd();
         unsafe {
-            let mut found: isize = 0;
-            EnumWindows(Some(each), &mut found as *mut isize as isize);
             if found != 0 {
                 let h = found as windows_sys::Win32::Foundation::HWND;
                 let round: i32 = 2; // DWMWCP_ROUND
                 DwmSetWindowAttribute(h, 33, &round as *const i32 as *const _, 4);
                 let m = MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: 1 };
                 DwmExtendFrameIntoClientArea(h, &m);
-                // the taskbar button, its hover preview and Alt+Tab take the icon from here
+                // used by the taskbar, its preview and Alt+Tab
                 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
                 use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, LoadImageW, SendMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, SM_CXICON, SM_CXSMICON, WM_SETICON};
                 let module = GetModuleHandleW(std::ptr::null());
                 for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
                     let px = GetSystemMetrics(metric);
-                    // resource id 1 is the cloud (assets/app.rc)
+                    // resource 1, assets/app.rc
                     let icon = LoadImageW(module, 1 as *const u16, IMAGE_ICON, px, px, 0);
                     if !icon.is_null() {
                         SendMessageW(h, WM_SETICON, kind as usize, icon as isize);
@@ -651,7 +674,20 @@ impl qobject::Backend {
         }
     }
 
-    /// Hand unused pages back to Windows. They fault in again only if touched.
+    /// round corners for another window of this app
+    pub fn round_window(&self, title: &QString) {
+        use windows_sys::Win32::{Graphics::Dwm::DwmSetWindowAttribute, UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId}};
+        let name: Vec<u16> = title.to_string().encode_utf16().chain(Some(0)).collect();
+        unsafe {
+            let h = FindWindowW(std::ptr::null(), name.as_ptr());
+            let mut pid = 0;
+            if !h.is_null() && GetWindowThreadProcessId(h, &mut pid) != 0 && pid == std::process::id() {
+                let round: i32 = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(h, 33, &round as *const i32 as *const _, 4);
+            }
+        }
+    }
+
     pub fn trim_memory(&self) {
         use windows_sys::Win32::System::{ProcessStatus::EmptyWorkingSet, Threading::GetCurrentProcess};
         unsafe {
@@ -660,11 +696,11 @@ impl qobject::Backend {
     }
 
     pub fn settings(&self) -> QString {
-        q(&crate::settings::get().to_string())
+        q(&crate::settings::shown(crate::settings::get()).to_string())
     }
 
     pub fn save_settings(&self, patch: &QString) -> QString {
-        q(&crate::settings::patch(&parse(patch)).to_string())
+        q(&crate::settings::shown(crate::settings::patch(&parse(patch))).to_string())
     }
 
     pub fn cache_info(&self) -> QString {
@@ -678,7 +714,7 @@ impl qobject::Backend {
         q(&json!({"freed": freed, "bytes": bytes, "files": files}).to_string())
     }
 
-    /// Comma-separated 0..255 band levels at `ms`, or "" before the analysis is ready.
+    /// comma-separated 0..255 levels, "" until analysed
     pub fn bands(&self, vid: &QString, ms: i32) -> QString {
         match crate::spectrum::at(&vid.to_string(), ms as i64) {
             Some(r) => q(&r.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(",")),
@@ -773,10 +809,6 @@ impl qobject::Backend {
         });
     }
 
-    pub fn stream_url(&self, vid: &QString) -> QString {
-        q(&format!("http://127.0.0.1:{}/s/{}", port(), vid))
-    }
-
     pub fn library(&self) -> QString {
         q(&library::snapshot().to_string())
     }
@@ -844,7 +876,6 @@ impl qobject::Backend {
         q(&json!(stream::cached_ids()).to_string())
     }
 
-    /// Show what is playing on Discord. Needs the user's own Discord Application ID.
     pub fn discord_update(&self, title: &QString, artist: &QString, position_ms: i32, duration_ms: i32, playing: bool) {
         let st = crate::settings::get();
         let id = st["discordAppId"].as_str().unwrap_or("").to_string();
@@ -868,6 +899,11 @@ impl qobject::Backend {
             crate::paths::log("media overlay: no window yet");
             return;
         }
+        let qt2 = self.qt_thread();
+        let bar = crate::taskbar::start(hwnd, move |action| {
+            let _ = qt2.queue(move |mut b| b.as_mut().hotkey(q(action)));
+        });
+        crate::paths::log(&format!("taskbar buttons: {bar}"));
         match crate::smtc::start(hwnd, move |action| {
             let qt = qt.clone();
             let _ = qt.queue(move |mut b| b.as_mut().hotkey(q(action)));
@@ -879,14 +915,13 @@ impl qobject::Backend {
 
     pub fn overlay_update(&self, title: &QString, artist: &QString, thumb: &QString, playing: bool) {
         crate::smtc::update(&title.to_string(), &artist.to_string(), &thumb.to_string(), playing);
+        crate::taskbar::update(playing, !title.to_string().is_empty());
     }
 
-    /// The interface translations (langs/tables.json), compiled in.
     pub fn languages(&self) -> QString {
         q(include_str!("../langs/tables.json"))
     }
 
-    /// Open an artist from just a name (the song menu's "Go to artist").
     pub fn open_artist_named(self: Pin<&mut Self>, name: &QString) {
         let name = name.to_string();
         let qt = self.qt_thread();
@@ -899,7 +934,6 @@ impl qobject::Backend {
         });
     }
 
-    /// Songs like this one (Home's "Because you listened to").
     pub fn similar(self: Pin<&mut Self>, vid: &QString) {
         let vid = vid.to_string();
         let qt = self.qt_thread();
@@ -910,9 +944,73 @@ impl qobject::Backend {
         });
     }
 
-    /// Real fullscreen: no frame, no rounded corners, over the whole monitor and above the taskbar.
     pub fn set_fullscreen(&self, on: bool) -> bool {
         crate::fullscreen::set(main_hwnd(), on)
+    }
+
+    pub fn start_plugins(self: Pin<&mut Self>) {
+        let qt = self.qt_thread();
+        crate::plugins::start(move |v| {
+            let _ = qt.queue(move |mut b| b.as_mut().plugin_action(q(&v.to_string())));
+        });
+    }
+
+    pub fn plugins(&self) -> QString {
+        q(&crate::plugins::list().to_string())
+    }
+
+    pub fn plugin_inspect(&self, path: &QString) -> QString {
+        q(&match crate::plugins::inspect(&library::local_path(&path.to_string())) {
+            Ok(p) => json!({"ok": true, "plugin": p}),
+            Err(e) => json!({"ok": false, "error": e}),
+        }
+        .to_string())
+    }
+
+    /// what `plugin_inspect` read
+    pub fn plugin_install(&self) -> QString {
+        q(&crate::plugins::install().err().unwrap_or_default())
+    }
+
+    pub fn plugin_enable(&self, id: &QString, on: bool) {
+        crate::plugins::set_enabled(&id.to_string(), on);
+    }
+
+    pub fn plugin_remove(&self, id: &QString) {
+        crate::plugins::remove(&id.to_string());
+    }
+
+    pub fn plugins_reload(&self) {
+        crate::plugins::reload();
+    }
+
+    pub fn plugin_track(&self, track: &QString) {
+        crate::plugins::event(None, "on_track", json!([crate::plugins::song(&parse(track))]));
+    }
+
+    pub fn plugin_playing(&self, playing: bool) {
+        crate::plugins::event(None, "on_playing", json!([playing]));
+    }
+
+    /// `track`: "" for a plain command
+    pub fn plugin_command(&self, plugin: &QString, command: &QString, track: &QString) {
+        let (id, c, t) = (plugin.to_string(), command.to_string(), parse(track));
+        if t.is_object() {
+            crate::plugins::event(Some(id), "on_song_command", json!([c, crate::plugins::song(&t)]));
+        } else {
+            crate::plugins::event(Some(id), "on_command", json!([c]));
+        }
+    }
+
+    pub fn new_releases(self: Pin<&mut Self>, force: bool) {
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let out = match crate::mixes::new_releases(force) {
+                Ok(v) => json!({"ok": true, "items": v}),
+                Err(e) => json!({"ok": false, "error": e}),
+            };
+            let _ = qt.queue(move |mut b| b.as_mut().releases_ready(q(&out.to_string())));
+        });
     }
 
     pub fn start_tray(self: Pin<&mut Self>) {
@@ -963,7 +1061,7 @@ impl qobject::Backend {
         });
     }
 
-    /// Start the downloaded installer; the caller then quits the app.
+    /// the caller quits the app
     pub fn launch_installer(&self) -> bool {
         INSTALLER.lock().unwrap().take().is_some_and(|p| crate::update::launch(&p))
     }
@@ -972,7 +1070,6 @@ impl qobject::Backend {
         q(crate::update::current())
     }
 
-    /// Scan the music folders in the background.
     pub fn scan_local(self: Pin<&mut Self>) {
         let qt = self.qt_thread();
         std::thread::spawn(move || {
@@ -982,15 +1079,13 @@ impl qobject::Backend {
         });
     }
 
-    /// Remember another folder; returns the settings.
     pub fn add_local_folder(&self, path: &QString) -> QString {
-        let p = path.to_string();
-        let p = p.strip_prefix("file:///").unwrap_or(&p).to_string();
+        let p = library::local_path(&path.to_string());
         let mut list = crate::local::folders();
         if !list.contains(&p) && std::path::Path::new(&p).is_dir() {
             list.push(p);
         }
-        q(&crate::settings::patch(&json!({"localFolders": list})).to_string())
+        q(&crate::settings::shown(crate::settings::patch(&json!({"localFolders": list}))).to_string())
     }
 
     pub fn save_playlist(&self, id: &QString, name: &QString, desc: &QString, cover: &QString) -> QString {
@@ -1001,7 +1096,7 @@ impl qobject::Backend {
         .to_string())
     }
 
-    /// `[g1..g6]` in dB; applied to the playing track at once.
+    /// `[g1..g6]` in dB
     pub fn set_eq(&self, gains: &QString) {
         if let Ok(v) = serde_json::from_str::<Vec<f32>>(&gains.to_string()) {
             crate::eq::set(&v);
@@ -1018,6 +1113,11 @@ impl qobject::Backend {
 
     pub fn remove_from_playlist(&self, id: &QString, song: &QString) {
         library::remove_from_playlist(&id.to_string(), &song.to_string());
+    }
+
+    /// `places`: JSON list of positions
+    pub fn remove_at(&self, id: &QString, places: &QString) {
+        library::remove_at(&id.to_string(), &serde_json::from_str::<Vec<usize>>(&places.to_string()).unwrap_or_default());
     }
 
     pub fn toggle_pin(&self, id: &QString) {
@@ -1037,25 +1137,28 @@ impl qobject::Backend {
     }
 
     pub fn import_file(self: Pin<&mut Self>, path: &QString) {
-        let path = path.to_string();
-        let path = path.strip_prefix("file:///").unwrap_or(&path).to_string();
+        let path = library::local_path(&path.to_string());
         let name = std::path::Path::new(&path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        match std::fs::read_to_string(&path) {
-            Ok(text) => {
-                // A Cloudify share file is JSON; anything else is a song list.
-                if let Ok(obj) = library::decode(&text) {
-                    let res = library::import_payload(&obj);
-                    let out = match res {
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let small = std::fs::metadata(&path).is_ok_and(|m| m.len() <= 40 * 1024 * 1024);
+            let read = if small { std::fs::read(&path) } else { Err(std::io::Error::other("That file is missing or too large")) };
+            let out = match read.map(|b| String::from_utf8_lossy(&b).into_owned()) {
+                // a share file is JSON; anything else is a song list
+                Ok(text) => match library::decode(&text) {
+                    Ok(obj) => match library::import_payload(&obj) {
                         Ok(pl) => json!({"ok": true, "playlist": pl, "found": 0, "total": 0}),
                         Err(e) => json!({"ok": false, "error": e}),
-                    };
-                    self.import_done(q(&out.to_string()));
-                } else {
-                    run_import(self, text, name);
-                }
-            }
-            Err(e) => self.import_done(q(&json!({"ok": false, "error": e.to_string()}).to_string())),
-        }
+                    },
+                    Err(_) => {
+                        let _ = qt.queue(move |b| run_import(b, text, name));
+                        return;
+                    }
+                },
+                Err(e) => json!({"ok": false, "error": e.to_string()}),
+            };
+            let _ = qt.queue(move |mut b| b.as_mut().import_done(q(&out.to_string())));
+        });
     }
 
     pub fn import_code(&self, text: &QString) -> QString {
@@ -1075,15 +1178,13 @@ impl qobject::Backend {
     }
 
     pub fn export_file(&self, id: &QString, path: &QString) -> bool {
-        let path = path.to_string();
-        let path = path.strip_prefix("file:///").unwrap_or(&path);
+        let path = library::local_path(&path.to_string());
         library::playlist_payload(&id.to_string(), "weepingcloud")
             .map(|o| std::fs::write(path, serde_json::to_vec(&o).unwrap_or_default()).is_ok())
             .unwrap_or(false)
     }
 }
 
-/// Match each wanted song with four parallel workers, then save the playlist.
 fn run_import(this: Pin<&mut qobject::Backend>, text: String, name: String) {
     run_import_with(this, text, name, None)
 }

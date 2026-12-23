@@ -1,7 +1,6 @@
 ﻿import QtQuick
 import QtQuick.Dialogs
 
-// Native file pickers, loaded only when the user asks for one.
 Item {
     id: f
     signal importPicked(string path)
@@ -12,6 +11,8 @@ Item {
     function pickFolder() { folderDialog.open() }
     signal imagePicked(string path)
     signal folderPicked(string path)
+    signal pluginPicked(string path)
+    function pickPlugin() { pluginDialog.open() }
 
     FileDialog {
         id: openDialog
@@ -23,6 +24,7 @@ Item {
         nameFilters: ["Pictures (*.png *.jpg *.jpeg *.webp *.bmp *.gif)"]
         onAccepted: f.imagePicked(selectedFile.toString())
     }
+    FileDialog { id: pluginDialog; nameFilters: ["Cloudify plugins (*.zip)"]; onAccepted: f.pluginPicked(selectedFile.toString()) }
     FolderDialog { id: folderDialog; onAccepted: f.folderPicked(selectedFolder.toString()) }
     FileDialog {
         id: saveDialog

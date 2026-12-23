@@ -1,11 +1,10 @@
-//! YouTube Music search through the public innertube endpoint.
 use serde_json::{json, Value};
 
 const URL: &str = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
 const SONGS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
-/// Returns `[{id,title,artist,album,dur,thumb}]` as JSON.
+/// `[{id,title,artist,album,dur,thumb}]`
 pub fn search_songs(q: &str) -> Result<Value, String> {
     let body = json!({
         "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20250101.01.00", "hl": "en", "gl": "US"}},
@@ -15,6 +14,7 @@ pub fn search_songs(q: &str) -> Result<Value, String> {
     let resp: Value = ureq::post(URL)
         .set("User-Agent", UA)
         .set("Origin", "https://music.youtube.com")
+        .timeout(std::time::Duration::from_secs(20))
         .send_json(body)
         .map_err(|e| format!("search failed: {e}"))?
         .into_json()
@@ -24,7 +24,7 @@ pub fn search_songs(q: &str) -> Result<Value, String> {
     Ok(Value::Array(items))
 }
 
-/// "Song radio": the songs YouTube Music queues after `vid`. Same track shape as a search.
+/// same shape as a search
 pub fn radio(vid: &str) -> Result<Value, String> {
     let body = json!({
         "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20250101.01.00", "hl": "en", "gl": "US"}},
@@ -36,6 +36,7 @@ pub fn radio(vid: &str) -> Result<Value, String> {
     let resp: Value = ureq::post("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
         .set("User-Agent", UA)
         .set("Origin", "https://music.youtube.com")
+        .timeout(std::time::Duration::from_secs(20))
         .send_json(body)
         .map_err(|e| format!("radio failed: {e}"))?
         .into_json()

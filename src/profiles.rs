@@ -1,4 +1,4 @@
-//! Local profiles. Each has its own library; a PIN (optional) is a privacy lock, not encryption.
+//! A PIN is a privacy lock, not encryption.
 use crate::paths;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -17,7 +17,7 @@ fn load() -> Vec<Value> {
             return v;
         }
     }
-    // first run, or an install from before profiles: one default profile owns the old library
+    // first run, or data from before profiles
     let id = "default".to_string();
     let old = paths::dir("data").join("library.json");
     if old.is_file() {
@@ -44,7 +44,6 @@ fn profile_dir(id: &str) -> PathBuf {
     paths::dir("data").join("profiles").join(id)
 }
 
-/// The folder of the profile in use (a default one before any is chosen).
 pub fn dir() -> PathBuf {
     let mut a = ACTIVE.lock().unwrap();
     if a.is_empty() {
@@ -60,7 +59,7 @@ fn hash(salt: &str, pin: &str) -> String {
     d.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `[{id, name, color, locked}]`, never the PIN hash.
+/// never includes the PIN hash
 pub fn list() -> Value {
     Value::Array(
         load()
@@ -116,7 +115,6 @@ fn verify_in(v: &[Value], id: &str, pin: &str) -> bool {
     }
 }
 
-/// Switch to a profile (checking its PIN); the library cache is dropped.
 pub fn select(id: &str, pin: &str) -> bool {
     let v = load();
     if !valid_id(id) || !verify_in(&v, id, pin) {
@@ -142,13 +140,11 @@ mod tests {
     }
 }
 
-// ---- the one profile: name, colour and picture ----
-
 fn first_mut(v: &mut Vec<Value>) -> &mut Value {
     &mut v[0]
 }
 
-/// `{id, name, color, avatar}`; `avatar` is a file:// URL or "".
+/// `avatar`: file:// URL or ""
 pub fn current() -> Value {
     let v = load();
     let p = &v[0];
@@ -175,9 +171,8 @@ pub fn save_profile(name: &str, color: &str) -> Value {
     current()
 }
 
-/// Copy a picture into the profile folder.
 pub fn set_avatar(src: &str) -> Result<Value, String> {
-    let src = src.strip_prefix("file:///").unwrap_or(src);
+    let src = &crate::library::local_path(src);
     let ext = std::path::Path::new(src).extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase();
     if !["png", "jpg", "jpeg", "webp", "bmp", "gif"].contains(&ext.as_str()) {
         return Err("Choose a PNG, JPG or WebP picture".into());

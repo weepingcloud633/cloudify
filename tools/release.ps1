@@ -21,6 +21,9 @@ Set-Content assets\app.rc $rc -NoNewline -Encoding utf8
 
 # build, stage and compile the installer
 & powershell -File tools\stage.ps1
+if ($LASTEXITCODE) { throw "Staging failed" }
+$built = (Get-Item stage\cloud-music.exe).VersionInfo.FileVersion
+if ($built -ne $Version) { throw "stage holds version $built, not $Version" }
 $iscc = @("$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 was not found" }
 & $iscc installer\cloud-music.iss | Out-Null

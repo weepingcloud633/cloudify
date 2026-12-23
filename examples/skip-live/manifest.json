@@ -1,0 +1,10 @@
+{
+  "id": "skip-live",
+  "name": "Skip live versions",
+  "version": "1.0",
+  "author": "weepingcloud",
+  "description": "Skips songs with \"live\" in the title, and counts them.",
+  "permissions": ["songs", "control", "notify"],
+  "commands": [{ "id": "toggle", "title": "Skip live versions: on or off" }],
+  "songCommands": [{ "id": "check", "title": "Is this a live version?" }]
+}

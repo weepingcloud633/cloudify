@@ -1,6 +1,5 @@
 import QtQuick
 
-// A still wavy divider, drawn with the same shader as the seek bar.
 ShaderEffect {
     property color tint: Theme.outlineVariant
     height: 10

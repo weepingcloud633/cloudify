@@ -1,9 +1,5 @@
-//! Daily mixes: six playlists a day, built from what the user likes and plays.
-//!
-//! Taste = artist weights (likes count most, then recent plays, then playlist songs). Six anchor
-//! artists are drawn from the top of that list with a generator seeded by the date, so the mixes
-//! are stable all day and change tomorrow. Each mix starts a YouTube Music radio from some of the
-//! anchor's songs and is topped up with songs the user already knows from that artist.
+//! Six daily mixes. Anchor artists are drawn from the user's taste with a date-seeded
+//! generator, so mixes hold all day; each is a radio plus known songs.
 use crate::{library, profiles, settings, ytm};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -55,9 +51,8 @@ fn lead_artist(t: &Value) -> String {
     a.split([',', '&']).next().unwrap_or(a).trim().to_string()
 }
 
-
-/// Reorder songs so one artist is never heard twice within `gap` songs and no artist takes more than
-/// `cap` places; the first song stays first. Songs over the cap go to the end instead of being dropped.
+/// No artist twice within `gap` songs, or more than `cap` in all;
+/// songs over the cap go last.
 pub fn spread(tracks: Vec<Value>, cap: usize, gap: usize) -> Vec<Value> {
     let mut rest: Vec<(String, Value)> = tracks.into_iter().map(|t| (lead_artist(&t).to_lowercase(), t)).collect();
     let mut out: Vec<(String, Value)> = Vec::new();
@@ -65,7 +60,6 @@ pub fn spread(tracks: Vec<Value>, cap: usize, gap: usize) -> Vec<Value> {
     let mut count: HashMap<String, usize> = HashMap::new();
     while !rest.is_empty() {
         let recent: Vec<&String> = out.iter().rev().take(gap).map(|(a, _)| a).collect();
-        // first song whose artist is not in the recent window and is under the cap; else the first under the cap
         let pick = rest
             .iter()
             .position(|(a, _)| a.is_empty() || (!recent.contains(&a) && count.get(a).copied().unwrap_or(0) < cap))
@@ -84,7 +78,7 @@ pub fn spread(tracks: Vec<Value>, cap: usize, gap: usize) -> Vec<Value> {
     v
 }
 
-/// artist -> (weight, their songs the user already has)
+/// artist -> (weight, known songs)
 fn taste() -> HashMap<String, (f64, Vec<Value>)> {
     let mut m: HashMap<String, (f64, Vec<Value>)> = HashMap::new();
     let mut add = |t: &Value, w: f64| {
@@ -101,7 +95,7 @@ fn taste() -> HashMap<String, (f64, Vec<Value>)> {
             e.1.push(t.clone());
         }
     };
-    // songs the person turned away from do not count towards their taste
+    // rejected songs do not count as taste
     let (out, dis) = (library::flagged("excluded"), library::flagged("disliked"));
     let skip = |t: &Value| t["id"].as_str().is_some_and(|i| out.contains(i) || dis.contains(i));
     let lib = library::snapshot();
@@ -121,7 +115,7 @@ fn taste() -> HashMap<String, (f64, Vec<Value>)> {
     m
 }
 
-/// Today's mixes (from disk when fresh). `force` builds a different set right now.
+/// `force` builds a new set now
 pub fn generate(force: bool) -> Result<Value, String> {
     let day = today();
     if !force {
@@ -137,7 +131,7 @@ pub fn generate(force: bool) -> Result<Value, String> {
     let salt = if force { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1) } else { 0 };
     let mut rng = Rng(day.wrapping_mul(0x2545_F491_4F6C_DD1D) ^ salt);
 
-    // anchors: weighted draw from the 24 strongest artists, nobody twice unless there are fewer than six
+    // weighted draw from the 24 strongest, no repeats if possible
     let mut pool: Vec<(&String, &(f64, Vec<Value>))> = t.iter().collect();
     pool.sort_by(|a, b| b.1 .0.partial_cmp(&a.1 .0).unwrap().then(a.0.cmp(b.0)));
     pool.truncate(24);
@@ -161,7 +155,7 @@ pub fn generate(force: bool) -> Result<Value, String> {
         anchors.push(base[anchors.len() % base.len()]);
     }
 
-    // one radio per mix, fetched in parallel
+    // in parallel
     let mut jobs: Vec<(String, Vec<Value>, Vec<String>)> = Vec::new();
     for &i in &anchors {
         let (name, (_, mine)) = pool[i];
@@ -191,7 +185,7 @@ pub fn generate(force: bool) -> Result<Value, String> {
 
     let mut used: HashSet<String> = HashSet::new();
     let mut mixes = Vec::new();
-    let mut pool: Vec<Value> = Vec::new(); // radio songs no mix used: the raw material of Discover Weekly
+    let mut pool: Vec<Value> = Vec::new(); // unused radio songs, for Discover Weekly
     for (k, ((anchor, mine, _), h)) in jobs.into_iter().zip(handles).enumerate() {
         let disliked = library::flagged("disliked");
         let radio: Vec<Value> = h.join().unwrap_or_default().into_iter().filter(|t| !t["id"].as_str().is_some_and(|i| disliked.contains(i))).collect();
@@ -199,7 +193,7 @@ pub fn generate(force: bool) -> Result<Value, String> {
         let mut fresh = radio.into_iter().filter(|t| t["id"].as_str().is_some_and(|i| !i.is_empty()));
         let mut seen: HashSet<String> = HashSet::new();
         let mut tracks: Vec<Value> = Vec::new();
-        // every third song is one they know; the rest are discoveries not already used by an earlier mix today
+        // every third song is known, the rest are new
         let mut n = 0;
         loop {
             if tracks.len() >= PER_MIX {
@@ -222,7 +216,7 @@ pub fn generate(force: bool) -> Result<Value, String> {
         for t in &tracks {
             used.insert(t["id"].as_str().unwrap_or("").to_string());
         }
-        // who is in it: the anchor first, then whoever shows up most
+        // the anchor first, then the most frequent
         let mut count: HashMap<String, usize> = HashMap::new();
         for t in &tracks {
             let a = lead_artist(t);
@@ -244,7 +238,7 @@ pub fn generate(force: bool) -> Result<Value, String> {
     if mixes.is_empty() {
         return Err("Could not reach YouTube Music for your mixes".into());
     }
-    // Discover Weekly: songs the person does not know yet, kept for the whole week
+    // Discover Weekly: unknown songs, kept all week
     let known: HashSet<String> = t.values().flat_map(|e| e.1.iter()).filter_map(|s| s["id"].as_str().map(String::from)).collect();
     let dis = library::flagged("disliked");
     let week = day / 7;
@@ -285,9 +279,89 @@ pub fn generate(force: bool) -> Result<Value, String> {
     Ok(out)
 }
 
+/// the year of a day counted from 1970
+fn year_of(day: u64) -> u64 {
+    // civil-from-days, for years starting in March
+    let z = day + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    yoe + era * 400 + (doy >= 306) as u64
+}
+
+fn release_year(sub: &str) -> Option<u64> {
+    sub.split(" • ").filter_map(|p| p.trim().parse().ok()).find(|y| (1900..3000).contains(y))
+}
+
+/// albums and singles of this year and the last by the artists the user plays most; YouTube Music gives no exact dates
+pub fn new_releases(force: bool) -> Result<Value, String> {
+    const ARTISTS: usize = 16;
+    let (day, file) = (today(), profiles::dir().join("releases.json"));
+    if !force {
+        let kept: Option<Value> = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        if let Some(v) = kept.filter(|v| v["day"].as_u64() == Some(day)) {
+            return Ok(v["items"].clone());
+        }
+    }
+    let mut top: Vec<(String, f64)> = taste().into_iter().map(|(a, (w, _))| (a, w)).filter(|(a, _)| a != "Unknown artist").collect();
+    if top.is_empty() {
+        return Err("Like or play a few songs and new music by their artists will appear here".into());
+    }
+    top.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap().then(a.0.cmp(&b.0)));
+    top.truncate(ARTISTS);
+    let year = year_of(day);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let found: std::sync::Mutex<Vec<(usize, u64, Value)>> = Default::default();
+    let reached = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((name, _)) = top.get(i) else { break };
+                // the first hit can be someone else
+                let Some((id, title, pic)) = crate::ytm_more::find_artist(name).filter(|a| a.1.to_lowercase() == name.to_lowercase()) else { continue };
+                let Ok(page) = crate::ytm_more::artist_page(&id, &title, &pic) else { continue };
+                reached.store(true, std::sync::atomic::Ordering::Relaxed);
+                let mut n = 0;
+                for a in page["albums"].as_array().into_iter().flatten() {
+                    let sub = a["sub"].as_str().unwrap_or("");
+                    let Some(y) = release_year(sub).filter(|y| *y + 1 >= year) else { continue };
+                    let mut a = a.clone();
+                    a["sub"] = json!(format!("{title} • {sub}"));
+                    found.lock().unwrap().push((i * 10 + n, y, a));
+                    n += 1;
+                    if n == 4 {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    if !reached.into_inner() {
+        return Err("Could not reach YouTube Music".into());
+    }
+    let mut found = found.into_inner().unwrap();
+    found.sort_by_key(|(place, y, _)| (std::cmp::Reverse(*y), place % 10, *place));
+    let mut seen = HashSet::new();
+    let items: Vec<Value> = found.into_iter().map(|f| f.2).filter(|a| seen.insert(a["browseId"].to_string())).collect();
+    let tmp = file.with_extension("tmp");
+    if std::fs::write(&tmp, json!({"day": day, "items": items}).to_string()).is_ok() {
+        let _ = std::fs::rename(&tmp, file);
+    }
+    Ok(Value::Array(items))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_years_are_read_and_the_calendar_is_right() {
+        assert_eq!([year_of(0), year_of(364), year_of(365), year_of(20_453), year_of(20_454)], [1970, 1970, 1971, 2025, 2026]);
+        assert_eq!(release_year("Single • 2026"), Some(2026));
+        assert_eq!(release_year("2025"), Some(2025));
+        assert_eq!(release_year("Album • 1999 songs"), None);
+    }
 
     #[test]
     fn rng_is_stable_and_shuffle_keeps_items() {

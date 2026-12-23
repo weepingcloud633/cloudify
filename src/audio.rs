@@ -1,15 +1,10 @@
-//! Playback: a dedicated audio thread decodes the cached file (symphonia, through rodio) and
-//! plays it on WASAPI (cpal). No media framework, no web view: about 1% CPU while playing.
-//!
-//! The next song is opened ahead of time. With no crossfade it is queued on the same sink, so one
-//! follows the other without a gap; with a crossfade it starts on a second sink while the first
-//! fades out.
 use crate::decoder::SymSource;
 use crate::eq::Eq;
 use crate::fx::{Counted, Norm, Stretch};
 use crate::stream;
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{OutputStream, OutputStreamHandle, Sink, Source};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -41,14 +36,14 @@ struct Shared {
     position_ms: AtomicU64,
     duration_ms: AtomicU64,
     playing: AtomicBool,
-    event: Mutex<String>, // "ended", "advanced:<id>" or "error: ..." until the UI reads it
+    events: Mutex<VecDeque<String>>, // "ended", "advanced:<id>" or "error: ..."
 }
 
 static CROSSFADE_MS: AtomicU32 = AtomicU32::new(0);
 
 fn shared() -> &'static Shared {
     static S: OnceLock<Shared> = OnceLock::new();
-    S.get_or_init(|| Shared { position_ms: AtomicU64::new(0), duration_ms: AtomicU64::new(0), playing: AtomicBool::new(false), event: Mutex::new(String::new()) })
+    S.get_or_init(|| Shared { position_ms: AtomicU64::new(0), duration_ms: AtomicU64::new(0), playing: AtomicBool::new(false), events: Mutex::new(VecDeque::new()) })
 }
 
 fn tx() -> &'static Mutex<Sender<Cmd>> {
@@ -88,12 +83,11 @@ pub fn volume(v: f32) {
 pub fn device(name: &str) {
     send(Cmd::Device(name.to_string()));
 }
-/// Seconds of overlap between songs; 0 turns the crossfade off (songs still follow without a gap).
+/// seconds; 0 = gapless
 pub fn set_crossfade(secs: f32) {
     CROSSFADE_MS.store((secs.clamp(0.0, 12.0) * 1000.0) as u32, Ordering::Relaxed);
 }
 
-/// Names of the output devices, default first.
 pub fn devices() -> Vec<String> {
     let host = rodio::cpal::default_host();
     let mut v: Vec<String> = host.output_devices().map(|d| d.filter_map(|x| x.name().ok()).collect()).unwrap_or_default();
@@ -104,10 +98,10 @@ pub fn devices() -> Vec<String> {
     v
 }
 
-/// `{"pos": ms, "dur": ms, "playing": bool, "event": ""}`; an event is reported once.
+/// `{"pos": ms, "dur": ms, "playing": bool, "event": ""}`; each event is reported once
 pub fn poll() -> String {
     let s = shared();
-    let ev = std::mem::take(&mut *s.event.lock().unwrap());
+    let ev = s.events.lock().unwrap().pop_front().unwrap_or_default();
     format!(
         "{{\"pos\":{},\"dur\":{},\"playing\":{},\"event\":{}}}",
         s.position_ms.load(Ordering::Relaxed),
@@ -142,7 +136,6 @@ fn open_output(device: &str) -> Result<(OutputStream, OutputStreamHandle), Strin
     OutputStream::try_default().map_err(|e| format!("error: no audio device ({e})"))
 }
 
-/// What is playing on the main sink.
 struct Playing {
     sink: Sink,
     vid: String,
@@ -165,7 +158,7 @@ struct Fade {
 }
 
 fn event(e: String) {
-    *shared().event.lock().unwrap() = e;
+    shared().events.lock().unwrap().push_back(e);
 }
 
 fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
@@ -173,26 +166,29 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
     let mut dev = crate::settings::get()["outputDevice"].as_str().unwrap_or("").to_string();
     let mut out: Option<(OutputStream, OutputStreamHandle)> = None;
     let mut cur: Option<Playing> = None;
-    let mut queued: Option<Queued> = None; // already appended to cur's sink
-    let mut next: Option<(String, Opened)> = None; // opened, waiting for its moment
+    let mut queued: Option<Queued> = None; // already on cur's sink
+    let mut next: Option<(String, Opened)> = None;
     let mut want_next = String::new();
     let mut fade: Option<Fade> = None;
     let mut vol = 0.8f32;
     let mut paused = false;
     let mut reported_end = false;
     let mut load_gen = 0u64;
+    let mut seek_on_load: Option<u64> = None; // a seek that came before the song was open
     let tx_self = tx().lock().unwrap().clone();
-    // unplugged / switched output devices: watch the device list, and a sink that stops consuming
     let mut snap = devices();
     let mut last_check = Instant::now();
     let mut last_frames = 0u64;
     let mut last_move = Instant::now();
 
     loop {
-        // wake more often right before a hand-over so a gapless one stays gapless
+        // wake more often near a hand-over
         let near_end = cur.as_ref().is_some_and(|p| p.dur > 0 && p.dur.saturating_sub(p.frames.load(Ordering::Relaxed) * 1000 / p.rate.max(1) as u64) < 1500);
-        match rx.recv_timeout(Duration::from_millis(if near_end { 12 } else { 50 })) {
+        let wait = if near_end { 12 } else if cur.is_none() { 1000 } else if paused { 250 } else { 50 };
+        match rx.recv_timeout(Duration::from_millis(wait)) {
             Ok(Cmd::Load(vid)) => {
+                s.events.lock().unwrap().clear(); // stale: they belong to the last song
+                seek_on_load = None;
                 if let Some(old) = cur.take() {
                     old.sink.stop();
                 }
@@ -213,11 +209,12 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
                         }
                     }
                 }
-                // opened off this thread: a slow or stuck lookup must not freeze next/previous/pause
+                // off this thread: a stuck lookup must not freeze the controls
                 load_gen += 1;
                 let gen = load_gen;
                 match next.take() {
                     Some((v, o)) if v == vid => {
+                        want_next.clear();
                         let _ = tx_self.send(Cmd::Loaded(gen, vid, Ok(o)));
                     }
                     other => {
@@ -232,12 +229,35 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
             }
             Ok(Cmd::Loaded(gen, vid, res)) => {
                 if gen != load_gen {
-                    continue; // a newer Load or a Stop came in meanwhile
+                    continue; // superseded by a newer Load or Stop
                 }
+                if out.is_none() {
+                    // the device changed while opening
+                    match open_output(&dev) {
+                        Ok(o) => out = Some(o),
+                        Err(e) => {
+                            event(e);
+                            continue;
+                        }
+                    }
+                }
+                let Some((_, handle)) = out.as_ref() else { continue };
                 match res {
-                    Ok(o) => match Sink::try_new(&out.as_ref().unwrap().1) {
+                    Ok(mut o) if seek_on_load.is_some() => {
+                        // may wait for the download, so off this thread too
+                        let ms = seek_on_load.take().unwrap_or(0);
+                        let tx2 = tx_self.clone();
+                        std::thread::spawn(move || {
+                            let _ = o.src.try_seek(Duration::from_millis(ms));
+                            let _ = tx2.send(Cmd::Loaded(gen, vid, Ok(o)));
+                        });
+                    }
+                    Ok(o) => match Sink::try_new(handle) {
                         Ok(sk) => {
                             sk.set_volume(vol);
+                            if paused {
+                                sk.pause();
+                            }
                             sk.append(o.src);
                             s.duration_ms.store(o.dur, Ordering::Relaxed);
                             cur = Some(Playing { sink: sk, vid, frames: o.frames, dur: o.dur, rate: o.rate });
@@ -248,7 +268,10 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
                 }
             }
             Ok(Cmd::Preload(vid)) => {
-                if want_next != vid {
+                if vid.is_empty() {
+                    want_next.clear();
+                    next = None;
+                } else if want_next != vid {
                     want_next = vid.clone();
                     next = None;
                     let tx2 = tx_self.clone();
@@ -260,13 +283,18 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
             }
             Ok(Cmd::Preloaded(vid, res)) => {
                 if vid == want_next {
-                    if let Ok(o) = res {
-                        next = Some((vid, o));
+                    match res {
+                        Ok(o) => next = Some((vid, o)),
+                        Err(_) => want_next.clear(), // let a later request retry
                     }
                 }
             }
             Ok(Cmd::Play) => {
                 paused = false;
+                if let Some(vid) = cur.as_ref().filter(|p| p.sink.empty()).map(|p| p.vid.clone()) {
+                    // a finished source cannot restart
+                    let _ = tx_self.send(Cmd::Load(vid));
+                }
                 if let Some(p) = &cur {
                     p.sink.play();
                 }
@@ -296,7 +324,13 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
                 s.position_ms.store(0, Ordering::Relaxed);
             }
             Ok(Cmd::Seek(ms)) => {
-                if let Some(p) = &cur {
+                if cur.is_none() {
+                    seek_on_load = Some(ms);
+                } else if let Some(vid) = cur.as_ref().filter(|p| p.sink.empty()).map(|p| p.vid.clone()) {
+                    // its source is gone: open it again (repeat one)
+                    let _ = tx_self.send(Cmd::Load(vid));
+                    let _ = tx_self.send(Cmd::Seek(ms));
+                } else if let Some(p) = &cur {
                     let r = p.sink.try_seek(Duration::from_millis(ms));
                     if r.is_ok() {
                         s.position_ms.store(ms, Ordering::Relaxed);
@@ -312,7 +346,6 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
             }
             Ok(Cmd::Device(name)) => {
                 dev = name;
-                // reopen the output and carry on from where the song was
                 if let Some(p) = cur.take() {
                     let pos = p.frames.load(Ordering::Relaxed) * 1000 / p.rate.max(1) as u64;
                     let vid = p.vid.clone();
@@ -321,35 +354,23 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
                         f.old.stop();
                     }
                     queued = None;
-                    out = None;
-                    let opened_out = open_output(&dev);
-                    if let Err(e) = &opened_out {
-                        event(e.clone());
-                    }
-                    if let Ok(o) = opened_out {
-                        out = Some(o);
-                        if let Ok(o2) = open(&vid) {
-                            if let Ok(sk) = Sink::try_new(&out.as_ref().unwrap().1) {
-                                sk.set_volume(vol);
-                                sk.append(o2.src);
-                                let _ = sk.try_seek(Duration::from_millis(pos));
-                                if paused {
-                                    sk.pause();
-                                }
-                                cur = Some(Playing { sink: sk, vid, frames: o2.frames, dur: o2.dur, rate: o2.rate });
-                            }
-                        }
-                    }
-                } else {
-                    out = None;
+                    seek_on_load = Some(pos);
+                    load_gen += 1;
+                    let gen = load_gen;
+                    let tx2 = tx_self.clone();
+                    std::thread::spawn(move || {
+                        let r = open(&vid);
+                        let _ = tx2.send(Cmd::Loaded(gen, vid, r));
+                    });
                 }
+                out = None;
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
 
-        // ---- output device watch ----
-        if last_check.elapsed() >= Duration::from_secs(2) {
+        // output device watch
+        if cur.is_some() && last_check.elapsed() >= Duration::from_secs(2) {
             last_check = Instant::now();
             let list = devices();
             let gone = !dev.is_empty() && snap.contains(&dev) && !list.contains(&dev);
@@ -362,17 +383,17 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
         }
         if let Some(p) = &cur {
             let f = p.frames.load(Ordering::Relaxed);
-            if f != last_frames || paused || p.sink.empty() {
+            if f != last_frames || paused || p.sink.empty() || stream::waiting() {
                 last_frames = f;
                 last_move = Instant::now();
             } else if last_move.elapsed() >= Duration::from_secs(4) {
-                // the sink is not consuming audio (device gone without a notice): reopen the output
+                // sink stopped consuming: device gone without notice
                 last_move = Instant::now();
                 let _ = tx_self.send(Cmd::Device(dev.clone()));
             }
         }
 
-        // ---- the crossfade in progress ----
+        // crossfade
         if let Some(f) = &fade {
             let t = (f.started.elapsed().as_millis() as f32 / f.ms.max(1) as f32).min(1.0);
             let (fin, fout) = ((t * std::f32::consts::FRAC_PI_2).sin(), (t * std::f32::consts::FRAC_PI_2).cos());
@@ -394,7 +415,6 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
             let pos = p.frames.load(Ordering::Relaxed) * 1000 / p.rate.max(1) as u64;
             s.position_ms.store(pos, Ordering::Relaxed);
 
-            // a follow-up queued on this sink has started
             if queued.is_some() {
                 if p.sink.len() < 2 {
                     let q = queued.take().unwrap();
@@ -411,16 +431,15 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
                 }
             }
 
-            // the next song is ready: queue it, or start the crossfade when its time comes
             if queued.is_none() && fade.is_none() {
                 let xf = CROSSFADE_MS.load(Ordering::Relaxed) as u64;
                 let remaining = p.dur.saturating_sub(pos);
                 if next.as_ref().is_some_and(|(v, _)| *v == want_next) {
                     if xf == 0 || p.dur < xf * 2 + 1000 {
-                        // queued only in the last few seconds, so a change of mind (the queue was edited) still counts
+                        // queued late, so queue edits still count
                         if remaining > 5000 && p.dur > 0 {
-                            // not yet
                         } else if let Some((vid, o)) = next.take() {
+                            want_next.clear();
                             p.sink.append(o.src);
                             queued = Some(Queued { vid, frames: o.frames, dur: o.dur, rate: o.rate });
                         }
@@ -431,6 +450,7 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
                                 sk.append(o.src);
                                 s.duration_ms.store(o.dur, Ordering::Relaxed);
                                 event(format!("advanced:{vid}"));
+                                want_next.clear();
                                 let old = std::mem::replace(&mut cur, Some(Playing { sink: sk, vid, frames: o.frames, dur: o.dur, rate: o.rate })).unwrap();
                                 fade = Some(Fade { old: old.sink, started: Instant::now(), ms: xf });
                                 reported_end = false;

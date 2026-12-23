@@ -1,4 +1,3 @@
-//! App-wide settings, kept in `data/settings.json`.
 use crate::paths;
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -10,7 +9,7 @@ fn file() -> std::path::PathBuf {
 }
 
 fn defaults() -> Value {
-    json!({"quality": "high", "dynamicColor": true, "reduceMotion": false, "autoRadio": true, "cacheLimitMB": 2048, "volume": 0.8, "graphics": "auto", "themeMode": "dark", "accent": "", "spotifyId": "", "spotifySecret": "", "themeId": "", "recent": [], "eq": [0, 0, 0, 0, 0, 0], "eqPreset": "Flat", "localFolders": [], "autoUpdate": true, "closeToTray": true, "autostart": false, "speed": 1.0, "pitch": 0, "normalize": false, "crossfade": 0, "preamp": 0, "outputDevice": "", "eqCustom": [], "offline": false, "discordAppId": "", "discordPresence": false, "searchHistory": [], "language": "auto"})
+    json!({"quality": "high", "dynamicColor": true, "reduceMotion": false, "autoRadio": true, "cacheLimitMB": 2048, "volume": 0.8, "graphics": "auto", "themeMode": "dark", "accent": "", "spotifyId": "", "spotifySecret": "", "themeId": "", "recent": [], "eq": [0, 0, 0, 0, 0, 0], "eqPreset": "Flat", "localFolders": [], "autoUpdate": true, "closeToTray": true, "autostart": false, "speed": 1.0, "pitch": 0, "normalize": false, "crossfade": 0, "preamp": 0, "outputDevice": "", "eqCustom": [], "offline": false, "discordAppId": "", "discordPresence": false, "searchHistory": [], "language": "auto", "rightPanel": "now", "layout": "spotify", "classicPanel": "", "libraryCompact": false, "plugins": false, "window": {}})
 }
 
 fn load() -> Value {
@@ -22,6 +21,31 @@ fn load() -> Value {
             }
         }
     }
+    let secret = v["spotifySecret"].as_str().unwrap_or("").to_string();
+    if crate::vault::is_sealed(&secret) {
+        v["spotifySecret"] = json!(crate::vault::open(&secret).unwrap_or_default());
+    } else if !secret.is_empty() {
+        store(&v); // saved in plain text by an older version
+    }
+    v
+}
+
+/// the secret is written sealed, or not at all
+fn store(v: &Value) {
+    let mut out = v.clone();
+    if let Some(s) = v["spotifySecret"].as_str().filter(|s| !s.is_empty()) {
+        out["spotifySecret"] = json!(crate::vault::seal(s).unwrap_or_default());
+    }
+    let tmp = file().with_extension("tmp");
+    if std::fs::write(&tmp, serde_json::to_vec(&out).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, file());
+    }
+}
+
+/// for the interface: says that there is a secret, not what it is
+pub fn shown(mut v: Value) -> Value {
+    v["spotifySecretSet"] = json!(v["spotifySecret"].as_str().is_some_and(|s| !s.is_empty()));
+    v["spotifySecret"] = json!("");
     v
 }
 
@@ -29,7 +53,7 @@ pub fn get() -> Value {
     S.lock().unwrap().get_or_insert_with(load).clone()
 }
 
-/// Merge known keys of `patch` (same JSON type as the default) and save.
+/// only known keys of the right type
 pub fn patch(p: &Value) -> Value {
     let mut g = S.lock().unwrap();
     let cur = g.get_or_insert_with(load);
@@ -97,10 +121,7 @@ pub fn patch(p: &Value) -> Value {
     }
     let mb = cur["cacheLimitMB"].as_i64().unwrap_or(2048).clamp(256, 51200);
     cur["cacheLimitMB"] = json!(mb);
-    let tmp = file().with_extension("tmp");
-    if std::fs::write(&tmp, serde_json::to_vec(&*cur).unwrap_or_default()).is_ok() {
-        let _ = std::fs::rename(&tmp, file());
-    }
+    store(cur);
     cur.clone()
 }
 
@@ -116,8 +137,11 @@ pub fn cache_limit_bytes() -> u64 {
 mod tests {
     use super::*;
 
+    static ONE: Mutex<()> = Mutex::new(()); // both tests write the same file
+
     #[test]
     fn patch_checks_types_and_ranges() {
+        let _one = ONE.lock().unwrap();
         let _ = patch(&json!({"quality": "low", "cacheLimitMB": 99999999, "bogus": 1, "autoRadio": "yes"}));
         let s = get();
         assert_eq!(s["quality"], "low");
@@ -125,5 +149,19 @@ mod tests {
         assert!(s.get("bogus").is_none());
         assert_eq!(s["autoRadio"], true);
         let _ = patch(&json!({"quality": "high", "cacheLimitMB": 2048}));
+    }
+
+    #[test]
+    fn the_spotify_secret_is_sealed_on_disk_and_old_plain_text_is_migrated() {
+        let _one = ONE.lock().unwrap();
+        let mut plain = defaults();
+        plain["spotifySecret"] = json!("s3cret-value");
+        std::fs::write(file(), plain.to_string()).unwrap();
+        assert_eq!(load()["spotifySecret"], "s3cret-value");
+        let disk = std::fs::read_to_string(file()).unwrap();
+        assert!(!disk.contains("s3cret-value") && disk.contains("dpapi:"));
+        assert_eq!(load()["spotifySecret"], "s3cret-value");
+        let s = shown(load());
+        assert!(s["spotifySecretSet"] == true && s["spotifySecret"] == "");
     }
 }

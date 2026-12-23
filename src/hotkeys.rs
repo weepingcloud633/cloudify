@@ -1,4 +1,3 @@
-//! Global hotkeys through RegisterHotKey, plus the keyboard media keys.
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, VK_DOWN, VK_LEFT, VK_MEDIA_NEXT_TRACK,
     VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_RIGHT, VK_UP,
@@ -17,8 +16,7 @@ const KEYS: &[(&str, u32, u32)] = &[
     ("like", MOD_CONTROL | MOD_ALT | MOD_SHIFT, b'L' as u32),
 ];
 
-/// Starts a message-loop thread. `on_key` gets the action name; returns nothing, failures are
-/// logged to stderr (another program may already own a key).
+/// Failures go to stderr: another program may own a key.
 pub fn start(on_key: impl Fn(&'static str) + Send + 'static) {
     std::thread::spawn(move || unsafe {
         for (i, (name, mods, vk)) in KEYS.iter().enumerate() {

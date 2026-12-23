@@ -11,6 +11,7 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
 
+    function showPlugins() { contentY = Math.min(contentHeight - height, plugs.mapToItem(col, 0, 0).y - 160) } // for the self-test
     property var cache: ({bytes: 0, files: 0})
     function refreshCache() { cache = JSON.parse(app.api.cacheInfo()) }
     function size(b) { return b > 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : Math.round(b / 1048576) + " MB" }
@@ -29,11 +30,10 @@ Flickable {
             id: inner
             x: 22; y: 18; width: parent.width - 44
             spacing: 14
-            Text { text: parent.parent.heading; color: Theme.primary; font.family: Theme.bodyFont; font.pixelSize: 13; font.weight: Font.Bold; font.letterSpacing: 1.2 }
+            Txt { text: parent.parent.heading; color: Theme.primary; font.family: Theme.bodyFont; font.pixelSize: 13; font.weight: Font.Bold; font.letterSpacing: 1.2 }
         }
     }
 
-    // label + hint on the left, a control on the right
     component Row2: Item {
         default property alias control: slot.data
         property string title
@@ -45,8 +45,8 @@ Flickable {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - slot.width - 20
             spacing: 2
-            Text { text: title; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.DemiBold }
-            Text { visible: hint !== ""; text: hint; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; wrapMode: Text.Wrap; width: parent.width }
+            Txt { text: title; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.DemiBold }
+            Txt { visible: hint !== ""; text: hint; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; wrapMode: Text.Wrap; width: parent.width }
         }
         Item { id: slot; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: childrenRect.width; height: childrenRect.height }
     }
@@ -79,7 +79,7 @@ Flickable {
         Overlay.modal: Rectangle { color: "#99000000" }
         contentItem: Column {
             spacing: 2
-            Text { text: Tr.t("Language"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; topPadding: 4; bottomPadding: 8 }
+            Txt { text: Tr.t("Language"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; topPadding: 4; bottomPadding: 8 }
             NavItem { width: 300; icon: "translate"; text: Tr.t("Automatic"); selected: r.app.settings.language === "auto"; onClicked: { r.app.setSetting("language", "auto"); langMenu.close() } }
             Repeater {
                 model: Tr.names
@@ -101,7 +101,7 @@ Flickable {
         Overlay.modal: Rectangle { color: "#99000000" }
         contentItem: Column {
             spacing: 2
-            Text { text: Tr.t("Output device"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; topPadding: 4; bottomPadding: 8 }
+            Txt { text: Tr.t("Output device"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; topPadding: 4; bottomPadding: 8 }
             Repeater {
                 model: r.devices
                 delegate: NavItem {
@@ -117,7 +117,7 @@ Flickable {
 
     component Segmented: Row {
         id: s
-        property var options: []        // [{v, t}]
+        property var options: [] // [{v, t}]
         property var current
         signal picked(var value)
         spacing: 4
@@ -129,7 +129,7 @@ Flickable {
                 scale: sma.pressed ? 0.97 : 1
                 Behavior on scale { NumberAnimation { duration: Theme.quick; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
                 Rectangle { anchors.fill: parent; radius: 18; color: s.current === modelData.v ? Theme.primaryContainer : Theme.containerHighest }
-                Text { id: lbl; anchors.centerIn: parent; text: modelData.t; color: s.current === modelData.v ? Theme.fgPrimaryContainer : Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+                Txt { id: lbl; anchors.centerIn: parent; text: modelData.t; color: s.current === modelData.v ? Theme.fgPrimaryContainer : Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
                 MouseArea { id: sma; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: s.picked(parent.modelData.v) }
             }
         }
@@ -141,7 +141,7 @@ Flickable {
         width: r.width - 56
         spacing: 18
 
-        Text { text: Tr.t("Settings"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 36; font.weight: Font.Bold }
+        Txt { text: Tr.t("Settings"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 36; font.weight: Font.Bold }
 
         Card {
             heading: Tr.t("PROFILE")
@@ -150,7 +150,7 @@ Flickable {
                 Item {
                     width: 84; height: 84
                     Rectangle { anchors.fill: parent; radius: 42; color: r.app.profile ? r.app.profile.color : Theme.primary
-                        Text { anchors.centerIn: parent; text: r.app.profile ? r.app.profile.name.charAt(0).toUpperCase() : "?"; color: "#141414"; font.family: Theme.headFont; font.pixelSize: 36; font.weight: Font.Bold } }
+                        Txt { anchors.centerIn: parent; text: r.app.profile ? r.app.profile.name.charAt(0).toUpperCase() : "?"; color: "#141414"; font.family: Theme.headFont; font.pixelSize: 36; font.weight: Font.Bold } }
                     Cover { anchors.fill: parent; radius: 42; visible: r.app.profile !== null && r.app.profile.avatar !== ""; source: r.app.profile ? r.app.profile.avatar : "" }
                 }
                 Column {
@@ -218,7 +218,7 @@ Flickable {
                             Row { x: 12; y: 52; spacing: 6
                                 Repeater { model: [9, 10, 11]; delegate: Rectangle { required property int modelData; width: 14; height: 14; radius: 7; color: th.p[modelData] } } }
                         }
-                        Text { y: 82; width: parent.width; text: th.modelData.name; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
+                        Txt { y: 82; width: parent.width; text: th.modelData.name; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
                         MouseArea { id: thma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.setSetting("themeId", th.modelData.id) }
                     }
                 }
@@ -238,7 +238,7 @@ Flickable {
                         Behavior on scale { NumberAnimation { duration: Theme.quick } }
                         Rectangle { x: 14; width: 56; height: 40; radius: 14; color: modelData[1]
                             border.width: r.app.settings.accent === modelData[1] ? 3 : 0; border.color: Theme.fg }
-                        Text { y: 44; width: parent.width; text: modelData[0]; horizontalAlignment: Text.AlignHCenter; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
+                        Txt { y: 44; width: parent.width; text: modelData[0]; horizontalAlignment: Text.AlignHCenter; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
                         MouseArea { id: tma; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { r.app.setSetting("themeId", ""); r.app.setSetting("accent", parent.modelData[1]) } }
                     }
                 }
@@ -248,7 +248,7 @@ Flickable {
         Card {
             heading: Tr.t("PLAYBACK")
             Row2 {
-                title: Tr.t("Audio quality"); hint: "Data saver streams about 70 kbps. Songs already cached keep their quality; clear the cache to re-fetch."
+                title: Tr.t("Audio quality"); hint: Tr.t("Data saver streams about 70 kbps. Songs already cached keep their quality; clear the cache to re-fetch.")
                 Segmented { options: [{v: "high", t: Tr.t("High")}, {v: "low", t: Tr.t("Data saver")}]; current: r.app.settings.quality; onPicked: v => r.app.setSetting("quality", v) }
             }
             Row2 {
@@ -270,17 +270,18 @@ Flickable {
                 onEditingFinished: r.app.setSetting("spotifyId", text.trim())
             }
             TextField {
-                id: spSecret; width: parent.width; height: 44; text: r.app.settings.spotifySecret; placeholderText: Tr.t("Client Secret"); echoMode: TextInput.Password; color: Theme.fg; placeholderTextColor: Theme.fgVariant
+                id: spSecret; width: parent.width; height: 44; maximumLength: 200; placeholderText: r.app.settings.spotifySecretSet === true ? Tr.t("Saved and encrypted. Type a new one to replace it") : Tr.t("Client Secret"); echoMode: TextInput.Password; color: Theme.fg; placeholderTextColor: Theme.fgVariant
                 font.family: Theme.bodyFont; font.pixelSize: 14; leftPadding: 18
                 background: Rectangle { radius: 22; color: Theme.containerHigh; border.width: spSecret.activeFocus ? 2 : 0; border.color: Theme.primary }
-                onEditingFinished: r.app.setSetting("spotifySecret", text.trim())
+                onEditingFinished: { var s = text.trim(); if (s !== "") { r.app.setSetting("spotifySecret", s); clear() } }
             }
+            PillButton { visible: r.app.settings.spotifySecretSet === true; text: Tr.t("Forget the secret"); variant: "text"; onClicked: r.app.setSetting("spotifySecret", "") }
         }
 
         Card {
             heading: Tr.t("GRAPHICS")
             Row2 {
-                title: Tr.t("Graphics API"); hint: "If the mouse pointer stutters over the app, try another one. Restart the app after changing."
+                title: Tr.t("Graphics API"); hint: Tr.t("If the mouse pointer stutters over the app, try another one. Restart the app after changing.")
                 Segmented { options: [{v: "auto", t: Tr.t("Auto")}, {v: "d3d12", t: Tr.t("Direct3D 12")}, {v: "opengl", t: Tr.t("OpenGL")}]; current: r.app.settings.graphics; onPicked: v => r.app.setSetting("graphics", v) }
             }
         }
@@ -288,7 +289,11 @@ Flickable {
         Card {
             heading: Tr.t("APPEARANCE")
             Row2 {
-                title: Tr.t("Language"); hint: r.app.settings.language === "auto" ? Tr.t("Automatic") : Tr.names.filter(function(n) { return n.code === r.app.settings.language })[0].name
+                title: Tr.t("Layout"); hint: Tr.t("Spotify: library on the left, player along the bottom. Cloudify: the original home page, sidebar and floating player.")
+                Segmented { options: [{v: "spotify", t: "Spotify"}, {v: "cloudify", t: "Cloudify"}]; current: r.app.classic ? "cloudify" : "spotify"; onPicked: v => r.app.saveUi("layout", v) }
+            }
+            Row2 {
+                title: Tr.t("Language"); hint: r.app.settings.language === "auto" ? Tr.t("Automatic") : (Tr.names.filter(function(n) { return n.code === r.app.settings.language })[0] || {name: "English"}).name
                 PillButton { text: Tr.t("Choose"); icon: "translate"; onClicked: langMenu.open() }
             }
             Row2 {
@@ -376,6 +381,15 @@ Flickable {
         }
 
         Card {
+            heading: Tr.t("PLUGINS")
+            Row2 {
+                title: Tr.t("Allow plugins"); hint: Tr.t("Small scripts that add to Cloudify. They cannot reach your files, the internet, other apps or your settings, and they only get the permissions you approve.")
+                Toggle { on: r.app.settings.plugins === true; onFlipped: v => { r.app.setSetting("plugins", v); r.app.api.pluginsReload(); r.app.refreshPlugins() } }
+            }
+            PluginsCard { id: plugs; width: parent.width; app: r.app }
+        }
+
+        Card {
             heading: Tr.t("STARTUP")
             Row2 {
                 title: Tr.t("Open when Windows starts"); hint: Tr.t("Starts Cloudify in the notification area so the music is ready.")
@@ -398,8 +412,8 @@ Flickable {
             Column {
                 visible: r.app.update.available === true && (r.app.update.notes || "") !== ""
                 width: parent.width; spacing: 6
-                Text { text: Tr.t("What's new in ") + (r.app.update.latest || ""); color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
-                Text { width: parent.width; text: r.app.update.notes || ""; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; wrapMode: Text.Wrap; maximumLineCount: 12; elide: Text.ElideRight }
+                Txt { text: Tr.t("What's new in ") + (r.app.update.latest || ""); color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+                Txt { width: parent.width; text: r.app.update.notes || ""; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; wrapMode: Text.Wrap; maximumLineCount: 12; elide: Text.ElideRight }
             }
             Row2 {
                 title: Tr.t("Check automatically"); hint: Tr.t("Looks for a new version when Cloudify starts.")
@@ -410,20 +424,20 @@ Flickable {
         Card {
             heading: Tr.t("SHORTCUTS")
             Repeater {
-                model: [["Play / pause", "Ctrl+Alt+Shift+P  or the media key"], ["Next / previous", "Ctrl+Alt+Shift+Right / Left"], ["Volume", "Ctrl+Alt+Shift+Up / Down"], ["Like", "Ctrl+Alt+Shift+L"], ["Play / pause in the app", "Space"]]
+                model: [["Play / pause", "Ctrl+Alt+Shift+P  or the media key"], ["Next / previous", "Ctrl+Alt+Shift+Right / Left"], ["Volume", "Ctrl+Alt+Shift+Up / Down"], ["Like", "Ctrl+Alt+Shift+L"], ["Play / pause in the app", "Space"], ["Mini player", "Ctrl+M"]]
                 delegate: Item {
                     required property var modelData
                     width: parent.width; height: 28
-                    Text { text: modelData[0]; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14 }
-                    Text { anchors.right: parent.right; text: modelData[1]; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14 }
+                    Txt { text: modelData[0]; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14 }
+                    Txt { anchors.right: parent.right; text: modelData[1]; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14 }
                 }
             }
         }
 
         Card {
             heading: Tr.t("ABOUT")
-            Text { text: "Cloudify " + r.app.version + ", by weepingcloud"; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.DemiBold }
-            Text {
+            Txt { text: "Cloudify " + r.app.version + ", by weepingcloud"; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.DemiBold }
+            Txt {
                 width: parent.width; wrapMode: Text.Wrap; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13
                 text: "Free software under the GPL-3.0. The design and shaders come from Swiftify by shred0s (GPL-3.0). Songs come from YouTube Music through yt-dlp; lyrics from lrclib.net."
             }

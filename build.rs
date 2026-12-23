@@ -4,7 +4,9 @@ fn main() {
     embed_resource::compile("assets/app.rc", embed_resource::NONE);
     let files: Vec<QmlFile> = [
         "Main", "HomeView", "TracksPage", "TrackList", "PlayerBar", "ImmersivePlayer", "WavyButton", "WaveSeek",
-        "Squiggle", "Cover", "PlaylistArt", "StatsView", "LiquidBackdrop", "IconButton", "PillButton", "NavItem", "ProfileGate", "SettingsView", "AudioEngine", "FileDialogs", "TitleBar", "SearchView", "SongRow",
+        "Cover", "PlaylistArt", "StatsView", "LiquidBackdrop", "IconButton", "PillButton", "NavItem", "ProfileGate", "SettingsView", "AudioEngine", "FileDialogs", "TitleBar", "SearchView", "SongRow",
+        "PlayButton", "Squiggle", "SearchBox", "SideBar", "HomeClassic", "PlayerPill", "PlayingBars", "MediaCard", "Shelf", "Chip", "LibraryPanel", "NowPanel",
+        "Txt", "MiniPlayer", "ReleasesPage", "AddSongs", "PluginsCard",
     ]
     .iter()
     .map(|n| QmlFile::from(format!("qml/{n}.qml")))

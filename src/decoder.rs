@@ -1,6 +1,5 @@
-//! A rodio `Source` that decodes AAC-in-MP4 with symphonia straight from the file being downloaded.
-//! YouTube's MP4 is fragmented, which symphonia can read but not seek; seeking falls back to
-//! re-opening the file and skipping decoded packets (a few hundred milliseconds for a whole song).
+//! AAC-in-MP4 from a file still downloading. YouTube's MP4 is fragmented, which symphonia
+//! cannot seek, so seeking reopens the file and skips packets.
 use crate::stream::{GrowingFile, Track};
 use rodio::source::SeekError;
 use rodio::Source;
@@ -59,7 +58,7 @@ impl SymSource {
         Ok(SymSource { track: track.clone(), format, decoder, track_id: t.id, channels, rate, dur, buf: Vec::new(), idx: 0, sample_buf: None })
     }
 
-    /// Decode the next packet into `buf`; false at the end of the stream.
+    /// false at the end
     fn fill(&mut self) -> bool {
         loop {
             let pkt = match self.format.next_packet() {

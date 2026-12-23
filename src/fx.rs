@@ -1,5 +1,4 @@
-//! Sound shaping that sits between the decoder and the equalizer: playback speed and pitch (WSOLA
-//! time stretching plus resampling), loudness normalisation, and a frame counter for the position.
+//! Speed and pitch (WSOLA plus resampling), loudness, and a frame counter for the position.
 use rodio::source::SeekError;
 use rodio::Source;
 use std::collections::VecDeque;
@@ -26,9 +25,7 @@ pub fn set_normalize(on: bool) {
     NORM.store(on, Ordering::Relaxed);
 }
 
-// ---------------------------------------------------------------- counting
-
-/// Counts the frames that have been read, so the position does not depend on the sink.
+/// the position must not depend on the sink
 pub struct Counted<S: Source<Item = f32>> {
     src: S,
     frames: Arc<AtomicU64>,
@@ -77,20 +74,18 @@ impl<S: Source<Item = f32>> Source for Counted<S> {
     }
 }
 
-// ---------------------------------------------------------------- speed and pitch
-
 const N: usize = 2048; // window, in frames
 const HS: usize = N / 2; // synthesis hop
-const DELTA: usize = 160; // how far the best overlap is looked for
+const DELTA: usize = 160; // search range for the best overlap
 
 pub struct Stretch<S: Source<Item = f32>> {
     src: S,
     ch: usize,
-    over: Option<(f32, f32)>, // fixed (speed, semitones), for tests
+    over: Option<(f32, f32)>, // (speed, semitones), for tests
     seen: u32,
     active: bool,
-    tempo: f64, // WSOLA rate: how much faster the source is walked than the output is made
-    rho: f64,   // resampling ratio: pitch
+    tempo: f64, // WSOLA rate
+    rho: f64, // resampling ratio
     inb: Vec<f32>,
     in_base: usize,
     eof: bool,
@@ -183,7 +178,7 @@ impl<S: Source<Item = f32>> Stretch<S> {
         (0..self.ch).map(|c| self.inb[i * self.ch + c]).sum::<f32>() / self.ch as f32
     }
 
-    /// Make the next window of stretched audio. False when the source has run out.
+    /// false when the source has run out
     fn produce(&mut self) -> bool {
         if self.done {
             return false;
@@ -192,7 +187,7 @@ impl<S: Source<Item = f32>> Stretch<S> {
         self.pull(ideal + DELTA + N + HS);
         let total = self.in_base + self.frames_in();
         if ideal >= total && self.eof {
-            // flush what is left of the overlap
+            // flush the overlap
             let tail = std::mem::replace(&mut self.tail, vec![0.0; HS * self.ch]);
             self.stretched.extend(tail);
             self.done = true;
@@ -201,7 +196,7 @@ impl<S: Source<Item = f32>> Stretch<S> {
         let start = match self.prev {
             None => ideal,
             Some(p) => {
-                // the continuation of the previous window, and the start that matches it best
+                // find the start that best continues the last window
                 let nat: Vec<f32> = (0..HS).step_by(2).map(|k| self.mono(p + HS + k)).collect();
                 let lo = ideal.saturating_sub(DELTA).max(self.in_base);
                 let (mut best, mut best_c) = (ideal, f32::MIN);
@@ -232,7 +227,7 @@ impl<S: Source<Item = f32>> Stretch<S> {
         self.stretched.extend(out);
         self.prev = Some(start);
         self.ideal += HS as f64 * self.tempo;
-        // forget input nobody needs any more
+        // drop used input
         let keep_from = (start + HS).min((self.ideal.round().max(0.0) as usize).saturating_sub(DELTA));
         if keep_from > self.in_base + N {
             let drop = (keep_from - self.in_base).min(self.frames_in());
@@ -242,7 +237,7 @@ impl<S: Source<Item = f32>> Stretch<S> {
         true
     }
 
-    /// The next output frame into `cur`; false at the end.
+    /// false at the end
     fn frame(&mut self) -> bool {
         while self.stretched.len() / self.ch < self.rpos as usize + 2 {
             if !self.produce() {
@@ -277,7 +272,7 @@ impl<S: Source<Item = f32>> Iterator for Stretch<S> {
             let was = self.active;
             self.refresh();
             if was && !self.active {
-                // leave the shaped path: what is buffered is dropped
+                // back to unshaped: drop the buffer
                 self.reset();
             }
         }
@@ -316,9 +311,7 @@ impl<S: Source<Item = f32>> Source for Stretch<S> {
     }
 }
 
-// ---------------------------------------------------------------- loudness
-
-/// A slow automatic gain that aims every song at about the same loudness, with a soft limiter.
+/// slow automatic gain with a soft limiter
 pub struct Norm<S: Source<Item = f32>> {
     src: S,
     ms: f32,
