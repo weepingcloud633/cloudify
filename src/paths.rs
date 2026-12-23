@@ -1,7 +1,11 @@
 use std::path::PathBuf;
 
 fn base() -> PathBuf {
-    // CLOUDIFY_DATA points a test run at its own folder, away from the real library
+    // tests never touch the real library
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("cloudify-test-{}", std::process::id()));
+    }
+    // test runs use their own folder
     if let Some(d) = std::env::var_os("CLOUDIFY_DATA") {
         return PathBuf::from(d);
     }
@@ -17,13 +21,13 @@ pub fn dir(sub: &str) -> PathBuf {
     p
 }
 
-/// Write a diagnostic line to stderr; never panics when the app has no console.
+/// never panics without a console
 pub fn log(msg: &str) {
     use std::io::Write;
     let _ = writeln!(std::io::stderr(), "{msg}");
 }
 
-/// Seconds east of UTC for the local zone (Windows).
+/// seconds east of UTC
 pub fn utc_offset_secs() -> i64 {
     use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
     let mut tz: TIME_ZONE_INFORMATION = unsafe { std::mem::zeroed() };

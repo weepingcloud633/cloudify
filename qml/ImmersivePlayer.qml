@@ -1,10 +1,6 @@
 ﻿import QtQuick
 import QtQuick.Controls.Basic
 
-// The immersive player, laid out as Swiftify's: the cover colours poured over the window, the song
-// in the middle (cover inside its spectrum ring, title, seek line, transport, volume) and, picked
-// from the switch at the top right, lyrics / up next / the sleep timer sliding in beside it while
-// the song moves aside to make room.
 Item {
     id: r
     required property var app
@@ -13,7 +9,7 @@ Item {
     signal close()
     Component.onCompleted: { shown = true; if (app.wantPanel !== "") { swapPanel(app.wantPanel); app.wantPanel = "" } }
 
-    // ---- layout (ImmersiveLayout.cpp / ImmersivePlayer.qml) ----
+    // layout, from Swiftify's ImmersivePlayer.qml
     readonly property real topBarH: 84
     readonly property real bottomPad: 18
     readonly property real contentH: Math.max(0, height - topBarH - bottomPad)
@@ -23,8 +19,8 @@ Item {
     readonly property real titleSize: compact ? 26 : 30
     readonly property real chrome: compact ? 274 : 318
 
-    property string panel: ""             // what the layout makes room for: "" | lyrics | queue | sleep
-    property string shownPanel: ""        // what the panel area draws (the one still sliding away, too)
+    property string panel: "" // "" | lyrics | queue | sleep
+    property string shownPanel: "" // also the one sliding away
     property real panelOpacity: 1
     property real panelShift: 0
     property bool layoutMoving: false
@@ -46,7 +42,7 @@ Item {
 
     readonly property bool grey: Theme.neutralSeed
     readonly property color accent: grey ? Qt.rgba(0.92, 0.92, 0.92, 1) : Qt.hsla(Theme.hue, 0.72, 0.82, 1)
-    // fullscreen: the controls fade away after five quiet seconds and come back with the mouse
+    // fullscreen: controls hide after five quiet seconds
     readonly property bool fullscreen: r.app.nativeFull
     property bool chromeHidden: false
     property real chromeA: chromeHidden && fullscreen ? 0 : 1
@@ -105,7 +101,6 @@ Item {
 
     LiquidBackdrop { anchors.fill: parent; energy: r.app.energy }
 
-    // big soft scalloped shapes drifting behind everything (Swiftify's flowers)
     component Blob: ShaderEffect {
         property real spin: 0
         property size itemSize: Qt.size(width, height)
@@ -121,7 +116,7 @@ Item {
     Blob { x: parent.width - 330; y: -140; width: 520; height: 520; spin: 2; color: "#0cffffff" }
     Blob { x: parent.width * 0.42; y: parent.height - 260; width: 440; height: 440; spin: 4; color: "#0affffff" }
 
-    // ---------------- top bar ----------------
+    // top bar
     component Glass: Item {
         id: g
         property string icon
@@ -137,7 +132,7 @@ Item {
             border.width: 1; border.color: Qt.rgba(1, 1, 1, 0.14)
             Behavior on color { ColorAnimation { duration: Theme.quick } }
         }
-        Text { anchors.centerIn: parent; text: g.icon; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 18 }
+        Txt { anchors.centerIn: parent; text: g.icon; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 18 }
         MouseArea { id: gma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: g.clicked() }
     }
     Glass { x: 24; y: 44; icon: "close"; opacity: r.chromeA; enabled: r.chromeA > 0.5; onClicked: r.close() }
@@ -148,7 +143,6 @@ Item {
         onClicked: r.app.setFull(!r.app.nativeFull)
     }
 
-    // segmented switch: artwork / lyrics / up next / sleep
     Item {
         id: sw
         readonly property var icons: ["image", "lyrics", "queue_music", "bedtime", "tune"]
@@ -171,7 +165,7 @@ Item {
                 x: 4 + index * sw.segW; width: sw.segW; height: sw.height
                 enabled: index !== 1 || r.app.lyr.state !== "none"
                 opacity: enabled ? 1 : 0.35
-                Text {
+                Txt {
                     anchors.centerIn: parent; text: modelData; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 19
                     color: r.panels.indexOf(r.panel) === index ? "#141414" : Qt.rgba(1, 1, 1, 0.86)
                     Behavior on color { ColorAnimation { duration: Theme.quick } }
@@ -181,12 +175,11 @@ Item {
         }
     }
 
-    // ---------------- content ----------------
+    // content
     Item {
         id: content
         y: r.topBarH; width: parent.width; height: r.contentH
 
-        // ---- the song ----
         Item {
             id: now
             width: r.nowWidth
@@ -203,13 +196,11 @@ Item {
                 id: art
                 width: now.width; height: r.artSize
                 Behavior on height { enabled: r.layoutMoving; Move {} }
-                // a new song's cover pops in on a spring
                 property real pop: 1
                 transform: Scale { origin.x: art.width / 2; origin.y: art.height / 2; xScale: art.pop; yScale: art.pop }
                 NumberAnimation { id: popIn; target: art; property: "pop"; from: 0.9; to: 1; duration: r.mo(640); easing.type: Easing.OutBack; easing.overshoot: 2 }
                 Connections { target: r.app; function onCurChanged() { popIn.restart() } }
 
-                // glow in the cover's colour
                 ShaderEffect {
                     anchors.centerIn: parent
                     width: ring.width * 1.28; height: width
@@ -217,7 +208,7 @@ Item {
                     property real intensity: 0.34 + r.app.energy.y * 0.25
                     fragmentShader: "qrc:/shaders/glow.frag.qsb"
                 }
-                // radial spectrum: 56 rounded bars around the scalloped cover
+                // radial spectrum
                 Item {
                     id: ring
                     anchors.centerIn: parent
@@ -269,20 +260,20 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.min(r.metadataWidth, parent.width)
                     spacing: r.compact ? 2 : 5
-                    Text {
+                    Txt {
                         width: parent.width; height: r.titleH
                         text: r.app.cur ? r.app.cur.title : Tr.t("Nothing playing")
                         horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                         wrapMode: Text.WordWrap; maximumLineCount: 2; elide: Text.ElideRight
                         color: "white"; font.family: Theme.headFont; font.pixelSize: r.titleSize; font.weight: Font.Bold; font.letterSpacing: -0.3
                     }
-                    Text {
+                    Txt {
                         width: parent.width
                         text: r.app.cur ? r.app.cur.artist : ""
                         horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
                         color: r.faint; font.family: Theme.bodyFont; font.pixelSize: 17; font.weight: Font.Medium
                     }
-                    Text {
+                    Txt {
                         width: parent.width; visible: r.app.cur !== null && (r.app.cur.album || "") !== ""
                         text: r.app.cur && r.app.cur.album ? r.app.cur.album : ""
                         horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight
@@ -296,7 +287,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.min(details.width, r.compact ? details.width : Math.max(320, r.artSize + 80))
                     height: 18
-                    Text { id: el; width: 42; horizontalAlignment: Text.AlignRight; anchors.verticalCenter: parent.verticalCenter; text: r.app.fmt(r.app.position / 1000); color: Qt.rgba(1, 1, 1, 0.78); font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.Medium }
+                    Txt { id: el; width: 42; horizontalAlignment: Text.AlignRight; anchors.verticalCenter: parent.verticalCenter; text: r.app.fmt(r.app.position / 1000); color: Qt.rgba(1, 1, 1, 0.78); font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.Medium }
                     WaveSeek {
                         anchors.left: el.right; anchors.leftMargin: 12; anchors.right: rem.left; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
                         height: 18
@@ -304,7 +295,7 @@ Item {
                         position: r.app.position; duration: r.app.duration; playing: r.app.playing
                         onSeeked: ms => r.app.seek(ms)
                     }
-                    Text { id: rem; width: 48; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "−" + r.app.fmt(Math.max(r.app.duration - r.app.position, 0) / 1000); color: Qt.rgba(1, 1, 1, 0.78); font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.Medium }
+                    Txt { id: rem; width: 48; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; text: "−" + r.app.fmt(Math.max(r.app.duration - r.app.position, 0) / 1000); color: Qt.rgba(1, 1, 1, 0.78); font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.Medium }
                 }
 
                 Row {
@@ -319,10 +310,9 @@ Item {
                         WavyButton { anchors.fill: parent; fill: "white"; ink: "black"; iconSize: 32; icon: r.app.playing ? "pause" : "play_arrow"; onClicked: r.app.toggle() }
                     }
                     IconButton { anchors.verticalCenter: parent.verticalCenter; icon: "skip_next"; ink: "white"; size: 40; iconSize: 30; onClicked: r.app.next() }
-                    IconButton { anchors.verticalCenter: parent.verticalCenter; icon: r.app.repeat ? "repeat_one" : "repeat"; ink: r.app.repeat ? r.accent : "white"; size: 40; iconSize: 24; onClicked: r.app.repeat = !r.app.repeat }
+                    IconButton { anchors.verticalCenter: parent.verticalCenter; icon: r.app.repeat === 2 ? "repeat_one" : "repeat"; ink: r.app.repeat > 0 ? r.accent : "white"; size: 40; iconSize: 24; onClicked: r.app.repeat = (r.app.repeat + 1) % 3 }
                 }
 
-                // the speaker mutes
                 Row {
                     id: vol
                     opacity: r.chromeA
@@ -355,7 +345,7 @@ Item {
             }
         }
 
-        // ---- the panel ----
+        // panel
         Loader {
             id: host
             x: r.panelX + r.panelShift * r.panelSlide
@@ -368,12 +358,12 @@ Item {
         }
     }
 
-    // ---------------- lyrics ----------------
+    // lyrics
     Component {
         id: lyricsPanel
         Item {
             id: lp
-            Text {
+            Txt {
                 visible: r.app.lyr.state !== "ready"
                 anchors.centerIn: parent
                 text: !r.app.cur ? Tr.t("Play a song to see its lyrics") : r.app.lyr.state === "loading" ? Tr.t("Loading lyrics…") : Tr.t("Lyrics unavailable")
@@ -422,7 +412,6 @@ Item {
                     scale: springing
                     transformOrigin: Item.Left
                     Behavior on springing { NumberAnimation { duration: r.mo(420); easing.type: Easing.OutBack; easing.overshoot: 1.4 } }
-                    // the sung line sits on a scalloped pill
                     ShaderEffect {
                         anchors.fill: parent
                         property size itemSize: Qt.size(width, height)
@@ -435,7 +424,7 @@ Item {
                         fragmentShader: "qrc:/shaders/wavy_pill.frag.qsb"
                     }
                     Rectangle { anchors.fill: parent; radius: 20; color: Qt.rgba(1, 1, 1, ln.flashed ? 0.13 : 0); Behavior on color { ColorAnimation { duration: 180 } } }
-                    Text {
+                    Txt {
                         id: lt
                         y: 8; width: parent.width
                         leftPadding: 24; rightPadding: 24; topPadding: 14; bottomPadding: 14
@@ -448,16 +437,16 @@ Item {
                     Timer { id: fl; interval: 80; onTriggered: ln.flashed = false }
                     MouseArea { anchors.fill: parent; enabled: r.app.lyr.synced; cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor; onClicked: { ln.flashed = true; fl.restart(); r.app.seek(ln.modelData.t) } }
                 }
-                footer: Text { leftPadding: 18; topPadding: 46; text: Tr.t("Lyrics provided by lrclib.net"); color: Qt.rgba(1, 1, 1, 0.4); font.family: Theme.bodyFont; font.pixelSize: 12 }
+                footer: Txt { leftPadding: 18; topPadding: 46; text: Tr.t("Lyrics provided by lrclib.net"); color: Qt.rgba(1, 1, 1, 0.4); font.family: Theme.bodyFont; font.pixelSize: 12 }
             }
         }
     }
 
-    // ---------------- up next ----------------
+    // up next
     Component {
         id: queuePanel
         Item {
-            Text { visible: !r.app.cur; anchors.horizontalCenter: parent.horizontalCenter; y: 80; text: Tr.t("Queue empty"); color: Qt.rgba(1, 1, 1, 0.7); font.family: Theme.bodyFont; font.pixelSize: 16 }
+            Txt { visible: !r.app.cur; anchors.horizontalCenter: parent.horizontalCenter; y: 80; text: Tr.t("Queue empty"); color: Qt.rgba(1, 1, 1, 0.7); font.family: Theme.bodyFont; font.pixelSize: 16 }
             ListView {
                 id: ql
                 anchors.fill: parent
@@ -509,11 +498,11 @@ Item {
         Column {
             anchors.left: qa.right; anchors.leftMargin: 13; anchors.right: parent.right; anchors.rightMargin: 44; anchors.verticalCenter: parent.verticalCenter
             spacing: 3
-            Text { width: parent.width; text: qr.song ? qr.song.title : ""; elide: Text.ElideRight; color: qr.current ? "white" : Qt.rgba(1, 1, 1, 0.84); font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: qr.current ? Font.Bold : Font.DemiBold }
-            Text { width: parent.width; text: qr.song ? qr.song.artist : ""; elide: Text.ElideRight; color: Qt.rgba(1, 1, 1, 0.6); font.family: Theme.bodyFont; font.pixelSize: 13 }
+            Txt { width: parent.width; text: qr.song ? qr.song.title : ""; elide: Text.ElideRight; color: qr.current ? "white" : Qt.rgba(1, 1, 1, 0.84); font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: qr.current ? Font.Bold : Font.DemiBold }
+            Txt { width: parent.width; text: qr.song ? qr.song.artist : ""; elide: Text.ElideRight; color: Qt.rgba(1, 1, 1, 0.6); font.family: Theme.bodyFont; font.pixelSize: 13 }
         }
-        Text { visible: qr.current; anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter; text: "volume_up"; color: r.accent; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
-        Text {
+        Txt { visible: qr.current; anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter; text: "volume_up"; color: r.accent; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
+        Txt {
             visible: !qr.current; opacity: qma.containsMouse ? 0.9 : 0
             anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
             text: "close"; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20
@@ -521,7 +510,6 @@ Item {
             MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: qr.removed() }
         }
     }
-
 
     component HSlider: Item {
         id: hs
@@ -548,7 +536,7 @@ Item {
         }
     }
 
-    // ---------------- sound: the equalizer ----------------
+    // equalizer
     Component {
         id: soundPanel
         Flickable {
@@ -571,7 +559,7 @@ Item {
                         x: 16; y: 15; width: parent.width - 32; spacing: 14
                         Item {
                             width: parent.width; height: 40
-                            Text { anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Equalizer"); color: "white"; font.family: Theme.headFont; font.pixelSize: 20; font.weight: Font.Bold }
+                            Txt { anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Equalizer"); color: "white"; font.family: Theme.headFont; font.pixelSize: 20; font.weight: Font.Bold }
                             Row {
                                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; spacing: 8
                                 Item {
@@ -580,28 +568,28 @@ Item {
                                     scale: pma.pressed ? 0.97 : 1
                                     Behavior on scale { NumberAnimation { duration: Theme.quick } }
                                     Rectangle { anchors.fill: parent; radius: 18; color: Qt.rgba(1, 1, 1, pma.containsMouse ? 0.16 : 0.1); Behavior on color { ColorAnimation { duration: Theme.quick } } }
-                                    Text { id: pl; x: 16; anchors.verticalCenter: parent.verticalCenter; text: r.app.eqName; color: "white"; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
-                                    Text { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: "expand_more"; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
+                                    Txt { id: pl; x: 16; anchors.verticalCenter: parent.verticalCenter; text: r.app.eqName; color: "white"; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+                                    Txt { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: "expand_more"; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
                                     MouseArea { id: pma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: presetMenu.open() }
                                 }
                                 Item {
                                     width: 36; height: 36
                                     opacity: r.app.eqName === "Custom" ? 1 : 0.4
                                     Rectangle { anchors.fill: parent; radius: 18; color: Qt.rgba(1, 1, 1, sma2.containsMouse ? 0.16 : 0.1) }
-                                    Text { anchors.centerIn: parent; text: "bookmark_add"; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
+                                    Txt { anchors.centerIn: parent; text: "bookmark_add"; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
                                     MouseArea { id: sma2; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; enabled: r.app.eqName === "Custom"; onClicked: { presetName.text = ""; savePopup.open(); presetName.forceActiveFocus() } }
                                 }
                                 Item {
                                     width: 36; height: 36
                                     opacity: r.app.eqName === "Flat" ? 0.4 : 1
                                     Rectangle { anchors.fill: parent; radius: 18; color: Qt.rgba(1, 1, 1, rma.containsMouse ? 0.16 : 0.1) }
-                                    Text { anchors.centerIn: parent; text: "restart_alt"; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
+                                    Txt { anchors.centerIn: parent; text: "restart_alt"; color: "white"; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
                                     MouseArea { id: rma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.setEq([0, 0, 0, 0, 0, 0]) }
                                 }
                             }
                         }
 
-                        // the response curve: each band a gaussian bump, summed
+                        // each band a gaussian bump, summed
                         Canvas {
                             id: curve
                             width: parent.width; height: 110
@@ -643,7 +631,7 @@ Item {
                                         anchors.horizontalCenter: parent.horizontalCenter; y: 0; height: 34; radius: 17
                                         width: Math.max(42, pt.implicitWidth + 16)
                                         color: Qt.rgba(1, 1, 1, Math.abs(band.gv) > 0.05 ? 0.16 : 0.08)
-                                        Text { id: pt; anchors.centerIn: parent; text: (band.gv > 0 ? "+" : "") + band.gv.toFixed(1); color: "white"; font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                        Txt { id: pt; anchors.centerIn: parent; text: (band.gv > 0 ? "+" : "") + band.gv.toFixed(1); color: "white"; font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold }
                                     }
                                     Item {
                                         id: trackBox
@@ -675,7 +663,7 @@ Item {
                                             onDoubleClicked: { var g = r.app.eqGains.slice(); g[band.modelData.i] = 0; r.app.setEq(g) }
                                         }
                                     }
-                                    Text { anchors.horizontalCenter: parent.horizontalCenter; y: 166; text: modelData.f + (modelData.i < 5 ? " Hz" : " Hz"); color: Qt.rgba(1, 1, 1, 0.6); font.family: Theme.bodyFont; font.pixelSize: 12 }
+                                    Txt { anchors.horizontalCenter: parent.horizontalCenter; y: 166; text: modelData.f + (modelData.i < 5 ? " Hz" : " Hz"); color: Qt.rgba(1, 1, 1, 0.6); font.family: Theme.bodyFont; font.pixelSize: 12 }
                                 }
                             }
                         }
@@ -687,8 +675,7 @@ Item {
                     Column {
                         id: pbCol
                         x: 16; y: 15; width: parent.width - 32; spacing: 12
-                        Text { text: Tr.t("Playback"); color: "white"; font.family: Theme.headFont; font.pixelSize: 20; font.weight: Font.Bold }
-                        // label, slider, value
+                        Txt { text: Tr.t("Playback"); color: "white"; font.family: Theme.headFont; font.pixelSize: 20; font.weight: Font.Bold }
                         Repeater {
                             model: [
                                 {k: "preamp", t: Tr.t("Preamp"), from: -12, to: 12, step: 0.5, unit: " dB", def: 0},
@@ -700,7 +687,7 @@ Item {
                                 required property var modelData
                                 width: parent.width; height: 34
                                 readonly property real val: r.app.settings[modelData.k]
-                                Text { id: pl2; width: 64; anchors.verticalCenter: parent.verticalCenter; text: modelData.t; color: Qt.rgba(1, 1, 1, 0.75); font.family: Theme.bodyFont; font.pixelSize: 13 }
+                                Txt { id: pl2; width: 64; anchors.verticalCenter: parent.verticalCenter; text: modelData.t; color: Qt.rgba(1, 1, 1, 0.75); font.family: Theme.bodyFont; font.pixelSize: 13 }
                                 HSlider {
                                     anchors.left: pl2.right; anchors.right: pv.left; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                                     from: modelData.from; to: modelData.to; step: modelData.step; value: prow.val
@@ -710,14 +697,14 @@ Item {
                                     id: pv
                                     anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                                     width: 64; height: 26; radius: 13; color: Qt.rgba(1, 1, 1, Math.abs(prow.val - modelData.def) > 0.001 ? 0.18 : 0.08)
-                                    Text { anchors.centerIn: parent; text: (prow.val > 0 && modelData.def === 0 ? "+" : "") + (modelData.k === "speed" ? prow.val.toFixed(2) : (modelData.k === "pitch" ? prow.val.toFixed(0) : prow.val.toFixed(1))) + modelData.unit; color: "white"; font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                    Txt { anchors.centerIn: parent; text: (prow.val > 0 && modelData.def === 0 ? "+" : "") + (modelData.k === "speed" ? prow.val.toFixed(2) : (modelData.k === "pitch" ? prow.val.toFixed(0) : prow.val.toFixed(1))) + modelData.unit; color: "white"; font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold }
                                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onDoubleClicked: r.app.setSetting(modelData.k, modelData.def) }
                                 }
                             }
                         }
                         Item {
                             width: parent.width; height: 34
-                            Text { anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Normalize volume"); color: Qt.rgba(1, 1, 1, 0.75); font.family: Theme.bodyFont; font.pixelSize: 13 }
+                            Txt { anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Normalize volume"); color: Qt.rgba(1, 1, 1, 0.75); font.family: Theme.bodyFont; font.pixelSize: 13 }
                             Rectangle {
                                 id: nt
                                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
@@ -729,18 +716,18 @@ Item {
                         }
                         Item {
                             width: parent.width; height: 34
-                            Text { id: cl; width: 64; anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Crossfade"); color: Qt.rgba(1, 1, 1, 0.75); font.family: Theme.bodyFont; font.pixelSize: 13 }
+                            Txt { id: cl; width: 64; anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Crossfade"); color: Qt.rgba(1, 1, 1, 0.75); font.family: Theme.bodyFont; font.pixelSize: 13 }
                             HSlider {
                                 anchors.left: cl.right; anchors.right: cv.left; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                                 from: 0; to: 12; step: 1; value: r.app.settings.crossfade
                                 onMoved: v => r.app.setSetting("crossfade", v)
                             }
                             Rectangle { id: cv; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; width: 64; height: 26; radius: 13; color: Qt.rgba(1, 1, 1, r.app.settings.crossfade > 0 ? 0.18 : 0.08)
-                                Text { anchors.centerIn: parent; text: r.app.settings.crossfade > 0 ? r.app.settings.crossfade + " s" : Tr.t("Off"); color: "white"; font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold } }
+                                Txt { anchors.centerIn: parent; text: r.app.settings.crossfade > 0 ? r.app.settings.crossfade + " s" : Tr.t("Off"); color: "white"; font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.DemiBold } }
                         }
                     }
                 }
-                Text { width: parent.width; wrapMode: Text.Wrap; text: Tr.t("Drag a band, or double-click it to reset. Changes apply to the song as it plays."); color: Qt.rgba(1, 1, 1, 0.45); font.family: Theme.bodyFont; font.pixelSize: 12 }
+                Txt { width: parent.width; wrapMode: Text.Wrap; text: Tr.t("Drag a band, or double-click it to reset. Changes apply to the song as it plays."); color: Qt.rgba(1, 1, 1, 0.45); font.family: Theme.bodyFont; font.pixelSize: 12 }
             }
         }
     }
@@ -755,7 +742,7 @@ Item {
         Overlay.modal: Rectangle { color: "#99000000" }
         contentItem: ListView {
             clip: true; boundsBehavior: Flickable.StopAtBounds
-            header: Text { text: Tr.t("Presets"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; topPadding: 4; bottomPadding: 8 }
+            header: Txt { text: Tr.t("Presets"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; topPadding: 4; bottomPadding: 8 }
             model: r.app.eqAll
             delegate: NavItem {
                 required property var modelData
@@ -778,7 +765,7 @@ Item {
         Overlay.modal: Rectangle { color: "#99000000" }
         contentItem: Column {
             spacing: 14
-            Text { text: Tr.t("Save equalizer preset"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 20; font.weight: Font.Bold }
+            Txt { text: Tr.t("Save equalizer preset"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 20; font.weight: Font.Bold }
             TextField {
                 id: presetName
                 width: parent.width; height: 46
@@ -795,15 +782,15 @@ Item {
         }
     }
 
-    // ---------------- sleep timer ----------------
+    // sleep timer
     Component {
         id: sleepPanel
         Item {
             Column {
                 anchors.centerIn: parent
                 width: Math.min(parent.width, 380); spacing: 10
-                Text { text: Tr.t("Sleep timer"); color: "white"; font.family: Theme.headFont; font.pixelSize: 24; font.weight: Font.Bold }
-                Text { text: r.app.sleepAtSongEnd ? Tr.t("Stops after this song") : (r.app.sleepEnd > 0 ? Tr.t("Pauses in ") + r.app.fmt(r.app.sleepLeft) : Tr.t("Music fades out and pauses by itself")); color: r.app.sleepOn ? r.accent : Qt.rgba(1, 1, 1, 0.6); font.family: Theme.bodyFont; font.pixelSize: 14; bottomPadding: 8 }
+                Txt { text: Tr.t("Sleep timer"); color: "white"; font.family: Theme.headFont; font.pixelSize: 24; font.weight: Font.Bold }
+                Txt { text: r.app.sleepAtSongEnd ? Tr.t("Stops after this song") : (r.app.sleepEnd > 0 ? Tr.t("Pauses in ") + r.app.fmt(r.app.sleepLeft) : Tr.t("Music fades out and pauses by itself")); color: r.app.sleepOn ? r.accent : Qt.rgba(1, 1, 1, 0.6); font.family: Theme.bodyFont; font.pixelSize: 14; bottomPadding: 8 }
                 Flow {
                     width: parent.width; spacing: 8
                     Repeater {
@@ -814,7 +801,7 @@ Item {
                             scale: sma.pressed ? 0.97 : 1
                             Behavior on scale { NumberAnimation { duration: Theme.quick } }
                             Rectangle { anchors.fill: parent; radius: 20; color: Qt.rgba(1, 1, 1, sma.containsMouse ? 0.16 : 0.09); Behavior on color { ColorAnimation { duration: Theme.quick } } }
-                            Text { id: sl; anchors.centerIn: parent; text: modelData.t; color: "white"; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+                            Txt { id: sl; anchors.centerIn: parent; text: modelData.t; color: "white"; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
                             MouseArea { id: sma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: modelData.m < 0 ? r.app.sleepAfterSong() : r.app.setSleep(modelData.m) }
                         }
                     }

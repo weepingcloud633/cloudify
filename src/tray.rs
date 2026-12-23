@@ -1,5 +1,3 @@
-//! A notification-area icon: click to show or hide the window, right-click for a small menu.
-//! It runs on its own thread with a hidden window, like the global hotkeys.
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -85,7 +83,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 
-/// Add the icon. `on_action` gets "toggle", "show", "playpause", "next", "prev" or "quit".
+/// `on_action`: "toggle", "show", "playpause", "next", "prev" or "quit"
 pub fn start(on_action: impl Fn(&'static str) + Send + Sync + 'static) {
     if ON_ACTION.set(Box::new(on_action)).is_err() {
         return;
@@ -114,7 +112,7 @@ pub fn start(on_action: impl Fn(&'static str) + Send + Sync + 'static) {
     });
 }
 
-/// Take the icon out of the notification area (on quit, so no ghost is left behind).
+/// or a ghost icon stays
 pub fn remove() {
     let h = HWND_TRAY.swap(0, Ordering::Relaxed);
     if h != 0 {
@@ -124,7 +122,6 @@ pub fn remove() {
     }
 }
 
-/// A second launch: wake the running Cloudify's window.
 pub fn ask_to_show() {
     unsafe {
         let class: Vec<u16> = "CloudifyTray".encode_utf16().chain(std::iter::once(0)).collect();
@@ -135,7 +132,6 @@ pub fn ask_to_show() {
     }
 }
 
-/// Show what is playing in the icon's tooltip.
 pub fn set_tip(text: &str) {
     *TIP.lock().unwrap() = if text.is_empty() { "Cloudify".into() } else { text.into() };
     let h = HWND_TRAY.load(Ordering::Relaxed);

@@ -1,7 +1,6 @@
 ﻿import QtQuick
 
-// A scalloped pill (Swiftify's wavy_pill.frag) with an icon. Scallops deepen on
-// hover and run round the edge; the press scales it down a little.
+// Swiftify's wavy_pill.frag.
 Item {
     id: r
     property string icon: "play_arrow"
@@ -29,7 +28,7 @@ Item {
         Timer { running: r.hovered && r.visible && Theme.motion; interval: 33; repeat: true; onTriggered: parent.phase += 0.12 }
         fragmentShader: "qrc:/shaders/wavy_pill.frag.qsb"
     }
-    Text {
+    Txt {
         anchors.centerIn: parent
         text: r.icon
         color: r.ink

@@ -1,6 +1,6 @@
-//! Synced lyrics from lrclib.net, cached on disk.
 use crate::paths;
 use serde_json::{json, Value};
+use sha2::Digest;
 
 const UA: &str = "CloudMusic/0.3 (by weepingcloud)";
 
@@ -20,7 +20,7 @@ fn get(url: &str) -> Option<Value> {
     ureq::get(url).set("User-Agent", UA).timeout(std::time::Duration::from_secs(12)).call().ok()?.into_json().ok()
 }
 
-/// "[01:23.45] text" lines to `[{t: ms, text}]`, sorted.
+/// "[01:23.45] text" to `[{t: ms, text}]`
 pub fn parse_lrc(lrc: &str) -> Vec<Value> {
     let mut out = Vec::new();
     for line in lrc.lines() {
@@ -74,7 +74,7 @@ fn clean_title(t: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The best search hit: synced beats plain, and the length should be close to the song's.
+/// synced beats plain; length should be close
 fn best_hit(list: &[Value], dur: u64) -> Option<Value> {
     let mut best: Option<(i64, &Value)> = None;
     for r in list {
@@ -89,7 +89,9 @@ fn best_hit(list: &[Value], dur: u64) -> Option<Value> {
 }
 
 pub fn fetch(vid: &str, title: &str, artist: &str, album: &str, dur: u64) -> Value {
-    let cache = paths::dir("cache/lyrics").join(format!("{vid}.json"));
+    // a local id is a path, not a valid file name
+    let key = if vid.starts_with("local:") { format!("local-{:x}", sha2::Sha256::digest(vid)) } else { vid.to_string() };
+    let cache = paths::dir("cache/lyrics").join(format!("{key}.json"));
     if let Some(v) = std::fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
         return v;
     }
@@ -100,7 +102,7 @@ pub fn fetch(vid: &str, title: &str, artist: &str, album: &str, dur: u64) -> Val
     if found.is_none() && clean != title && !clean.is_empty() {
         found = get(&exact(&clean)).and_then(|r| from_record(&r));
     }
-    // searches, widest last; a synced hit anywhere beats plain text
+    // widest last; any synced hit beats plain
     let name = if clean.is_empty() { title.to_string() } else { clean };
     for q in [
         format!("https://lrclib.net/api/search?track_name={}&artist_name={}", enc(&name), enc(&who)),

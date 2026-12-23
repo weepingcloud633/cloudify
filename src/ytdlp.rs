@@ -1,4 +1,3 @@
-//! The yt-dlp helper: downloaded on first run (SHA-256 checked), then asked for direct audio URLs.
 use crate::paths;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -34,7 +33,6 @@ fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
-/// Make sure yt-dlp.exe exists and matches the published checksum.
 pub fn ensure() -> Result<PathBuf, String> {
     let path = exe();
     if path.is_file() {
@@ -58,7 +56,6 @@ fn published_hash() -> Result<String, String> {
         .ok_or_else(|| "no checksum for yt-dlp.exe".to_string())
 }
 
-/// Download the latest yt-dlp.exe, check it against the published SHA-256, and put it in place.
 fn install(path: &std::path::Path) -> Result<(), String> {
     let want = published_hash()?;
     let data = get_bytes(&format!("{BASE}yt-dlp.exe"))?;
@@ -80,8 +77,7 @@ pub fn version() -> String {
         .unwrap_or_default()
 }
 
-/// Keep yt-dlp current: compares the file's SHA-256 with the published one, at most once a day
-/// unless `force`. Returns a short message for the settings page.
+/// at most once a day unless `force`; returns a message for Settings
 pub fn update(force: bool) -> Result<String, String> {
     let path = ensure()?;
     let stamp = paths::dir("tools").join(".checked");
@@ -100,17 +96,25 @@ pub fn update(force: bool) -> Result<String, String> {
     Ok("Updated".into())
 }
 
-/// A YouTube / YouTube Music playlist, album or single-video link as `(name, tracks)`.
+fn is_youtube(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")) else { return false };
+    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or("").to_lowercase();
+    ["youtube.com", "youtu.be"].iter().any(|h| host.strip_suffix(h).is_some_and(|s| s.is_empty() || s.ends_with('.')))
+}
+
+/// -> `(name, tracks)`
 pub fn playlist(url: &str) -> Result<(String, Vec<Value>), String> {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("That is not a link".into());
+    if !is_youtube(url) {
+        return Err("That is not a YouTube link".into());
     }
     let exe = ensure()?;
-    let out = Command::new(exe)
-        .args(["-J", "--flat-playlist", "--no-warnings", "--playlist-end", "1000", "--socket-timeout", "15", "--", url])
+    // --ignore-config: a config file can hold --exec
+    let mut cmd = Command::new(exe);
+    cmd.args(["--ignore-config", "-J", "--flat-playlist", "--no-warnings", "--playlist-end", "1000", "--socket-timeout", "15", "--", url])
         .creation_flags(NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let out = run_limited(cmd, 180)?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(nice(err.lines().last().unwrap_or("")));
@@ -124,7 +128,7 @@ pub fn playlist(url: &str) -> Result<(String, Vec<Value>), String> {
     let tracks: Vec<Value> = entries
         .iter()
         .filter_map(|e| {
-            let id = e["id"].as_str().filter(|i| i.len() == 11)?;
+            let id = e["id"].as_str().filter(|i| i.len() == 11 && crate::stream::safe_id(i))?;
             let title = e["title"].as_str().unwrap_or("");
             if title.starts_with("[Private") || title.starts_with("[Deleted") || title.is_empty() {
                 return None;
@@ -144,11 +148,11 @@ pub fn playlist(url: &str) -> Result<(String, Vec<Value>), String> {
     Ok((name, tracks))
 }
 
-/// Ask yt-dlp for the best direct audio stream of a video.
 pub fn resolve(vid: &str) -> Result<Resolved, String> {
     let exe = ensure()?;
     let mut out = Command::new(exe);
     out.args([
+            "--ignore-config",
             "-j",
             "--no-playlist",
             "--no-warnings",
@@ -179,7 +183,7 @@ pub fn resolve(vid: &str) -> Result<Resolved, String> {
     Ok(Resolved {
         url: v["url"].as_str().ok_or("no stream url")?.to_string(),
         headers,
-        size: v["filesize"].as_u64().or(v["filesize_approx"].as_u64()).unwrap_or(0),
+        size: v["filesize"].as_u64().unwrap_or(0),
         ext: v["ext"].as_str().unwrap_or("m4a").to_string(),
     })
 }
@@ -205,7 +209,7 @@ fn nice(m: &str) -> String {
     }
 }
 
-/// Run a command to the end, but kill it after `secs` so a hung yt-dlp cannot block playback forever.
+/// killed after `secs`, so a hung yt-dlp cannot block playback
 fn run_limited(mut c: Command, secs: u64) -> Result<std::process::Output, String> {
     let mut child = c.spawn().map_err(|e| e.to_string())?;
     let (mut so, mut se) = (child.stdout.take(), child.stderr.take());
@@ -224,4 +228,15 @@ fn run_limited(mut c: Command, secs: u64) -> Result<std::process::Output, String
         std::thread::sleep(std::time::Duration::from_millis(100));
     };
     Ok(std::process::Output { status, stdout: h1.join().unwrap_or_default(), stderr: h2.join().unwrap_or_default() })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_youtube_links_reach_yt_dlp() {
+        assert!(super::is_youtube("https://music.youtube.com/playlist?list=PL1") && super::is_youtube("https://youtu.be/abcdefghijk"));
+        for bad in ["https://evil.example/youtube.com/x", "https://youtube.com.evil.example/", "https://notyoutube.com/", "https://youtube.com@evil.example/", "file:///c:/youtube.com", "--exec calc"] {
+            assert!(!super::is_youtube(bad), "{bad}");
+        }
+    }
 }

@@ -1,127 +1,74 @@
 ﻿import QtQuick
 import QtQuick.Controls.Basic
 
-// Search: browse-by-genre tiles when empty; songs, albums, artists (and Spotify) for a query.
 Flickable {
     id: r
     required property var app
-    readonly property bool searchActive: sf.activeFocus
-    function focusSearch() { sf.forceActiveFocus() }
-    property string query: ""
+    readonly property string query: app.searchQuery
     readonly property bool hasResults: query !== "" && app.found !== null
-    contentHeight: col.height + 150
+    readonly property var found: hasResults ? app.found : ({songs: [], albums: [], artists: []})
+    contentHeight: col.height + 16 + app.bottomPad
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
 
-    property string filter: "all"        // all | songs | albums | artists
-    function run(q) { query = q; sf.text = q; filter = "all"; r.app.suggestions = []; if (q !== "") { app.rememberSearch(q); app.searchAll(q) } }
-    Timer { id: sugg; interval: 220; onTriggered: if (sf.text.trim().length >= 2) r.app.api.suggest(sf.text.trim()) }
+    property string filter: "all" // all | songs | albums | artists
+    onQueryChanged: { filter = "all"; contentY = 0 }
+    function focusSearch() { if (own.item) own.item.focusSearch() }
+    function run(q) { app.runSearch(q) }
+    function albumSub(a) { return a.sub.replace(/^Album\s*•\s*/, "") }
 
-    component Heading: Row {
-        property string label
-        property string iconName
-        width: parent.width; spacing: 12
-        Rectangle { width: 36; height: 36; radius: 12; color: Theme.primaryContainer; anchors.verticalCenter: parent.verticalCenter
-            Text { anchors.centerIn: parent; text: iconName; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20; color: Theme.fgPrimaryContainer } }
-        Text { id: ht; text: label; color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 24; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
-        Squiggle { width: parent.width - ht.width - 60; anchors.verticalCenter: parent.verticalCenter }
-    }
+    component Heading: Txt { x: 12; color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 24; font.weight: Font.Bold; font.letterSpacing: -0.3 }
 
     Column {
         id: col
-        x: 26; y: 22
-        width: r.width - 52
-        spacing: 22
+        x: 12; y: 20
+        width: r.width - 24
+        spacing: 24
 
-        TextField {
-            id: sf
-            width: parent.width; height: 56
-            placeholderText: Tr.t("Search songs, albums, artists…")
-            color: Theme.fg; placeholderTextColor: Theme.fgVariant
-            font.family: Theme.bodyFont; font.pixelSize: 17; leftPadding: 54; rightPadding: 54
-            background: Rectangle {
-                radius: 28; color: Theme.container
-                border.width: sf.activeFocus ? 2 : 0; border.color: Theme.primary
-                Behavior on border.width { NumberAnimation { duration: Theme.quick } }
-                Text { x: 18; anchors.verticalCenter: parent.verticalCenter; text: "search"; color: sf.activeFocus ? Theme.primary : Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 24 }
-                Text { visible: sf.text !== ""; x: parent.width - 42; anchors.verticalCenter: parent.verticalCenter; text: "close"; color: Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 22
-                    MouseArea { anchors.fill: parent; anchors.margins: -8; cursorShape: Qt.PointingHandCursor; onClicked: { sf.text = ""; r.query = ""; r.app.found = null } } }
-            }
-            onAccepted: { var t = text.trim(); if (t.length) r.run(t) }
-            onTextEdited: { if (text.trim().length >= 2) sugg.restart(); else r.app.suggestions = [] }
-        }
+        Loader { id: own; z: 20; active: r.app.classic; visible: active; x: 12; width: parent.width - 24; height: active ? 50 : 0; sourceComponent: Component { SearchBox { host: r.app } } }
 
-        Item {
-            width: parent.width; height: 0; z: 20
-            Rectangle {
-                visible: sf.activeFocus && r.app.suggestions.length > 0 && r.app.suggestionsFor === sf.text.trim() && !r.hasResults
-                y: -16; width: parent.width; height: sgCol.height + 12; radius: 24; color: Theme.containerHighest
-                Column {
-                    id: sgCol; y: 6; width: parent.width
-                    Repeater {
-                        model: r.app.suggestions
-                        delegate: Item {
-                            required property string modelData
-                            width: sgCol.width; height: 44
-                            Rectangle { anchors.fill: parent; anchors.margins: 4; radius: 18; color: Theme.fg; opacity: sma.containsMouse ? 0.08 : 0 }
-                            Text { x: 22; anchors.verticalCenter: parent.verticalCenter; text: "search"; color: Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
-                            Text { x: 56; width: parent.width - 80; anchors.verticalCenter: parent.verticalCenter; text: modelData; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15 }
-                            MouseArea { id: sma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.run(modelData) }
-                        }
-                    }
-                }
+        // filters
+        Row {
+            visible: r.hasResults
+            x: 12; spacing: 8
+            Repeater {
+                model: [{k: "all", t: Tr.t("All")}, {k: "songs", t: Tr.t("Songs")}, {k: "artists", t: Tr.t("Artists")}, {k: "albums", t: Tr.t("Albums")}]
+                delegate: Chip { required property var modelData; text: modelData.t; on: r.filter === modelData.k; onClicked: r.filter = modelData.k }
             }
         }
 
-        // ---- recent searches ----
+        // recent
         Column {
-            visible: !r.hasResults && r.app.settings.searchHistory && r.app.settings.searchHistory.length > 0
-            width: parent.width; spacing: 10
-            Text { text: Tr.t("Recent searches"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+            visible: r.query === "" && (r.app.settings.searchHistory || []).length > 0
+            x: 12; width: parent.width - 24; spacing: 12
+            Heading { x: 0; text: Tr.t("Recent searches") }
             Flow {
                 width: parent.width; spacing: 8
                 Repeater {
                     model: r.app.settings.searchHistory || []
                     delegate: Item {
+                        id: hi
                         required property string modelData
-                        width: hl.implicitWidth + 56; height: 36
-                        Rectangle { anchors.fill: parent; radius: 18; color: hma.containsMouse ? Theme.secondaryContainer : Theme.container; Behavior on color { ColorAnimation { duration: Theme.quick } } }
-                        Text { x: 14; anchors.verticalCenter: parent.verticalCenter; text: "history"; color: Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 16 }
-                        Text { id: hl; x: 38; anchors.verticalCenter: parent.verticalCenter; text: modelData; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14 }
-                        MouseArea { id: hma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.run(modelData) }
-                        Text { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: "close"; color: Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 16
-                            MouseArea { anchors.fill: parent; anchors.margins: -6; cursorShape: Qt.PointingHandCursor; onClicked: r.app.forgetSearch(modelData) } }
+                        width: Math.min(hl.implicitWidth + 50, parent.width); height: 36
+                        Rectangle { anchors.fill: parent; radius: 18; color: hma.containsMouse ? Theme.containerHighest : Theme.containerHigh; Behavior on color { ColorAnimation { duration: Theme.quick } } }
+                        Txt { id: hl; x: 16; width: parent.width - 50; anchors.verticalCenter: parent.verticalCenter; text: hi.modelData; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14 }
+                        MouseArea { id: hma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.run(hi.modelData) }
+                        IconButton { anchors.right: parent.right; anchors.rightMargin: 3; anchors.verticalCenter: parent.verticalCenter; size: 30; iconSize: 16; icon: "close"; tip: Tr.t("Remove"); onClicked: r.app.forgetSearch(hi.modelData) }
                     }
                 }
             }
         }
 
-        // ---- filter chips ----
-        Row {
-            visible: r.hasResults
-            spacing: 8
-            Repeater {
-                model: [{k: "all", t: Tr.t("All")}, {k: "songs", t: Tr.t("Songs")}, {k: "albums", t: Tr.t("Albums")}, {k: "artists", t: Tr.t("Artists")}]
-                delegate: Item {
-                    required property var modelData
-                    width: cl.implicitWidth + 34; height: 36
-                    scale: cma.pressed ? 0.97 : 1
-                    Behavior on scale { NumberAnimation { duration: Theme.quick } }
-                    Rectangle { anchors.fill: parent; radius: 18; color: r.filter === modelData.k ? Theme.primary : (cma.containsMouse ? Theme.secondaryContainer : Theme.container); Behavior on color { ColorAnimation { duration: Theme.quick } } }
-                    Text { id: cl; anchors.centerIn: parent; text: modelData.t; color: r.filter === modelData.k ? Theme.fgPrimary : Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
-                    MouseArea { id: cma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.filter = modelData.k }
-                }
-            }
-        }
-
-        // ---- browse genres ----
+        // browse
         Column {
-            visible: !r.hasResults
-            width: parent.width; spacing: 16
-            Text { text: Tr.t("Browse categories"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 28; font.weight: Font.Bold }
-            Flow {
-                width: parent.width; spacing: 14
+            visible: r.query === ""
+            x: 12; width: parent.width - 24; spacing: 14
+            Heading { x: 0; text: Tr.t("Browse categories") }
+            Grid {
+                id: genres
+                width: parent.width; spacing: 16
+                columns: Math.max(2, Math.floor(width / 210))
                 Repeater {
                     model: [
                         {n: Tr.t("Pop"), q: "pop hits", i: "music_note", a: "#ff4d6d", b: "#ffa63d"},
@@ -137,97 +84,125 @@ Flickable {
                         {n: Tr.t("Classical"), q: "classical music", i: "library_music", a: "#46b58a", b: "#2f8fd9"},
                         {n: Tr.t("Workout"), q: "workout motivation", i: "fitness_center", a: "#e0412e", b: "#f2913d"}
                     ]
-                    delegate: Item {
+                    delegate: Rectangle {
                         id: tile
                         required property var modelData
-                        width: Math.floor((col.width - 14 * 2) / 3); height: 112
-                        scale: tma.pressed ? 0.97 : (tma.containsMouse ? 1.02 : 1)
+                        width: (genres.width - genres.spacing * (genres.columns - 1)) / genres.columns; height: 120
+                        radius: Theme.radiusPanel; clip: true
+                        scale: tma.pressed ? 0.98 : (tma.containsMouse ? 1.02 : 1)
                         Behavior on scale { NumberAnimation { duration: Theme.quick; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
-                        Rectangle {
-                            anchors.fill: parent; radius: 22; clip: true
-                            gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: tile.modelData.a } GradientStop { position: 1; color: tile.modelData.b } }
-                            Text { x: parent.width - 96; y: -8; text: tile.modelData.i; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 100; color: "#33ffffff"; rotation: 14 }
-                            Text { x: 16; y: parent.height - 38; text: tile.modelData.n; color: "white"; font.family: Theme.headFont; font.pixelSize: 21; font.weight: Font.Bold }
-                        }
+                        gradient: Gradient { orientation: Gradient.Horizontal; GradientStop { position: 0; color: tile.modelData.a } GradientStop { position: 1; color: tile.modelData.b } }
+                        Txt { x: parent.width - 78; y: parent.height - 84; text: tile.modelData.i; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 84; color: "#40ffffff"; rotation: 20 }
+                        Txt { x: 16; y: 14; width: parent.width - 32; elide: Text.ElideRight; text: tile.modelData.n; color: "white"; font.family: Theme.headFont; font.pixelSize: 22; font.weight: Font.Bold }
                         MouseArea { id: tma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.run(tile.modelData.q) }
                     }
                 }
             }
         }
 
-        // ---- results ----
-        Text { visible: r.hasResults && r.app.searching; text: Tr.t("Searching…"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 15 }
-
+        // loading
         Column {
-            visible: r.hasResults && (r.filter === "all" || r.filter === "songs") && r.app.found !== null && r.app.found.songs.length > 0
-            width: parent.width; spacing: 8
-            Heading { label: Tr.t("Songs"); iconName: "music_note" }
+            visible: r.app.searching
+            x: 12; width: parent.width - 24; spacing: 8
+            Txt { text: Tr.t("Searching…"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 15; bottomPadding: 8 }
             Repeater {
-                model: r.app.found ? r.app.found.songs.slice(0, r.filter === "songs" ? 25 : 7) : []
-                delegate: SongRow { required property var modelData; required property int index; width: col.width; app: r.app; song: modelData; list: r.app.found.songs; idx: index }
+                model: 6
+                delegate: Item {
+                    width: parent.width; height: 48; opacity: 1 - index * 0.14
+                    required property int index
+                    Rectangle { width: 40; height: 40; radius: 4; color: Theme.container }
+                    Rectangle { x: 52; y: 6; width: parent.width * 0.32; height: 10; radius: 5; color: Theme.container }
+                    Rectangle { x: 52; y: 24; width: parent.width * 0.2; height: 10; radius: 5; color: Theme.container }
+                }
             }
         }
 
-        Column {
-            visible: r.hasResults && (r.filter === "all" || r.filter === "albums") && r.app.found !== null && r.app.found.albums.length > 0
-            width: parent.width; spacing: 12
-            Heading { label: Tr.t("Albums"); iconName: "album" }
-            ListView {
-                width: parent.width; height: 232; orientation: ListView.Horizontal; spacing: 16; clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: r.app.found ? r.app.found.albums : []
-                delegate: Item {
-                    id: al
-                    required property var modelData
-                    width: 168; height: 228
-                    scale: ama.pressed ? 0.97 : 1
-                    Behavior on scale { NumberAnimation { duration: Theme.quick } }
-                    Cover { width: 168; height: 168; radius: 22; source: al.modelData.thumb }
-                    Text { y: 176; width: parent.width; text: al.modelData.title; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                    Text { y: 198; width: parent.width; text: al.modelData.sub.replace(/^Album\s*•\s*/, ""); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; elide: Text.ElideRight }
-                    MouseArea { id: ama; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: r.app.openAlbum(al.modelData) }
+        // results
+        Row {
+            id: topRow
+            visible: r.filter === "all" && r.found.songs.length > 0
+            width: parent.width; spacing: 16
+            readonly property bool wide: width > 640
+            readonly property var best: r.found.songs.length > 0 ? r.found.songs[0] : null
+            Column {
+                visible: topRow.wide
+                width: topRow.width * 0.4; spacing: 10
+                Heading { text: Tr.t("Top result") }
+                Rectangle {
+                    x: 12; width: parent.width - 12; height: 224; radius: Theme.radiusPanel
+                    readonly property bool hot: bma.containsMouse || bpb.hovered
+                    readonly property bool live: topRow.best !== null && r.app.cur !== null && r.app.cur.id === topRow.best.id
+                    color: hot ? Theme.containerHigh : Theme.container
+                    Behavior on color { ColorAnimation { duration: Theme.quick } }
+                    function go() { live ? r.app.toggle() : r.app.playList(r.found.songs, 0) }
+                    MouseArea { id: bma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => m.button === Qt.RightButton ? r.app.songMenuFor(topRow.best, bma.mapToItem(null, m.x, m.y)) : parent.go() }
+                    Cover { x: 20; y: 20; width: 96; height: 96; radius: 6; source: topRow.best ? topRow.best.thumb : "" }
+                    Txt { x: 20; y: 132; width: parent.width - 40; text: topRow.best ? topRow.best.title : ""; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 28; font.weight: Font.Bold }
+                    Txt { x: 20; y: 174; width: parent.width - 100; text: topRow.best ? Tr.t("Song") + " • " + topRow.best.artist : ""; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14 }
+                    PlayButton {
+                        id: bpb
+                        anchors.right: parent.right; anchors.rightMargin: 20
+                        visible: opacity > 0; opacity: parent.hot || parent.live ? 1 : 0; y: parent.height - 68 + (parent.hot || parent.live || !Theme.motion ? 0 : 8)
+                        Behavior on opacity { NumberAnimation { duration: Theme.normal } }
+                        Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
+                        playing: parent.live && r.app.playing; onClicked: parent.go()
+                    }
+                }
+            }
+            Column {
+                width: topRow.wide ? topRow.width * 0.6 - 16 : topRow.width; spacing: 10
+                Heading { text: Tr.t("Songs") }
+                Column {
+                    width: parent.width
+                    Repeater {
+                        model: r.found.songs.slice(0, 4)
+                        delegate: SongRow { required property var modelData; required property int index; width: parent.width; app: r.app; song: modelData; list: r.found.songs; idx: index; numbered: false; showAlbum: false }
+                    }
                 }
             }
         }
 
         Column {
-            visible: r.hasResults && (r.filter === "all" || r.filter === "artists") && r.app.found !== null && r.app.found.artists.length > 0
-            width: parent.width; spacing: 12
-            Heading { label: Tr.t("Artists"); iconName: "person" }
-            ListView {
-                width: parent.width; height: 200; orientation: ListView.Horizontal; spacing: 20; clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: r.app.found ? r.app.found.artists : []
-                delegate: Item {
-                    id: ar
-                    required property var modelData
-                    width: 140; height: 196
-                    scale: arma.pressed ? 0.97 : 1
-                    Behavior on scale { NumberAnimation { duration: Theme.quick } }
-                    Cover { width: 140; height: 140; radius: 70; source: ar.modelData.thumb }
-                    Text { y: 150; width: parent.width; text: ar.modelData.title; horizontalAlignment: Text.AlignHCenter; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                    MouseArea { id: arma; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: r.app.openArtist(ar.modelData) }
-                }
+            visible: r.filter === "songs" && r.found.songs.length > 0
+            width: parent.width
+            Repeater {
+                model: r.filter === "songs" ? r.found.songs.slice(0, 25) : []
+                delegate: SongRow { required property var modelData; required property int index; width: col.width; app: r.app; song: modelData; list: r.found.songs; idx: index }
             }
         }
 
+        Shelf {
+            width: parent.width; cardWidth: 172
+            visible: (r.filter === "all" || r.filter === "artists") && items.length > 0
+            title: Tr.t("Artists"); items: r.found.artists
+            describe: function(a) { return {title: a.title, sub: Tr.t("Artist"), thumb: a.thumb, round: true, playable: false} }
+            onOpened: a => r.app.openArtist(a)
+        }
+        Shelf {
+            width: parent.width
+            visible: (r.filter === "all" || r.filter === "albums") && items.length > 0
+            title: Tr.t("Albums"); items: r.found.albums
+            describe: function(a) { return {title: a.title, sub: r.albumSub(a), thumb: a.thumb, playable: false} }
+            onOpened: a => r.app.openAlbum(a)
+        }
+
         Column {
-            visible: r.hasResults && r.app.found !== null && r.app.found.spotify !== undefined && r.app.found.spotify.length > 0
-            width: parent.width; spacing: 8
-            Heading { label: Tr.t("On Spotify"); iconName: "graphic_eq" }
+            visible: r.filter === "all" && r.found.spotify !== undefined && r.found.spotify.length > 0
+            width: parent.width; spacing: 10
+            Heading { text: Tr.t("On Spotify") }
             Repeater {
-                model: r.app.found && r.app.found.spotify ? r.app.found.spotify.slice(0, 6) : []
-                delegate: SongRow { required property var modelData; width: col.width; app: r.app; song: modelData; spotify: true }
+                model: r.found.spotify ? r.found.spotify.slice(0, 6) : []
+                delegate: SongRow { required property var modelData; width: col.width; app: r.app; song: modelData; spotify: true; numbered: false }
             }
         }
-        Text {
-            visible: r.hasResults && r.app.found !== null && r.app.found.spotifyError !== undefined
-            text: r.app.found && r.app.found.spotifyError ? Tr.t("Spotify: ") + r.app.found.spotifyError : ""
+        Txt {
+            visible: r.found.spotifyError !== undefined
+            x: 12; text: r.found.spotifyError ? Tr.t("Spotify: ") + r.found.spotifyError : ""
             color: Theme.error; font.family: Theme.bodyFont; font.pixelSize: 13
         }
-        Text {
-            visible: r.hasResults && !r.app.searching && r.app.found !== null && r.app.found.songs.length === 0 && r.app.found.albums.length === 0
-            text: Tr.t("Nothing found for “") + r.query + "”"; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 16
+        Txt {
+            visible: r.hasResults && !r.app.searching && r.found.songs.length === 0 && r.found.albums.length === 0 && r.found.artists.length === 0
+            x: 12; width: parent.width - 24; wrapMode: Text.Wrap; text: Tr.t("Nothing found for “") + r.query + "”"; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 16
         }
     }
 }

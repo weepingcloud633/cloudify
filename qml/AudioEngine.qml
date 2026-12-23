@@ -1,7 +1,6 @@
 import QtQuick
 
-// Thin wrapper over the Rust audio thread. Polls its state: 4 times a second normally,
-// 20 times a second while something needs fine timing (lyrics, visualizer).
+// Polls 4 times a second, 20 for lyrics and the visualizer.
 Item {
     id: e
     required property var api

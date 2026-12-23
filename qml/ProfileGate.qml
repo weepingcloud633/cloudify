@@ -2,13 +2,12 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// "Who's listening?": pick, add or remove a local profile; a PIN (optional) locks one.
 Rectangle {
     id: r
     required property var app
     color: Theme.background
 
-    property string mode: "pick"          // pick | pin | add | delete
+    property string mode: "pick" // pick | pin | add | delete
     property var target: null
     property string error: ""
     property bool manage: false
@@ -31,20 +30,20 @@ Rectangle {
         }
     }
 
-    MouseArea { anchors.fill: parent }   // swallow clicks
+    MouseArea { anchors.fill: parent } // swallow clicks
 
     Column {
         anchors.centerIn: parent
         spacing: 26
         width: Math.min(parent.width - 80, 760)
 
-        Text {
+        Txt {
             anchors.horizontalCenter: parent.horizontalCenter
             text: r.mode === "add" ? "New profile" : r.mode === "pin" ? (r.pinAction === "delete" ? "PIN to remove " + r.target.name : "Enter PIN for " + r.target.name) : r.mode === "delete" ? "Remove " + (r.target ? r.target.name : "") + "?" : "Who's listening?"
             color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 36; font.weight: Font.Bold
         }
 
-        // ---- pick ----
+        // pick
         Flow {
             visible: r.mode === "pick"
             anchors.horizontalCenter: parent.horizontalCenter
@@ -62,21 +61,21 @@ Rectangle {
                         id: av
                         width: 112; height: 112; radius: 56; x: 4
                         color: pc.modelData.color
-                        Text { anchors.centerIn: parent; text: pc.modelData.name.charAt(0).toUpperCase(); color: "#141414"; font.family: Theme.headFont; font.pixelSize: 46; font.weight: Font.Bold }
+                        Txt { anchors.centerIn: parent; text: pc.modelData.name.charAt(0).toUpperCase(); color: "#141414"; font.family: Theme.headFont; font.pixelSize: 46; font.weight: Font.Bold }
                         Rectangle { anchors.fill: parent; radius: 56; color: "white"; opacity: pma.containsMouse ? 0.12 : 0; Behavior on opacity { NumberAnimation { duration: Theme.quick } } }
                         Rectangle {
                             visible: pc.modelData.locked
                             width: 32; height: 32; radius: 16; x: parent.width - 30; y: parent.height - 30
                             color: Theme.containerHighest
-                            Text { anchors.centerIn: parent; text: "lock"; color: Theme.fg; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 15 }
+                            Txt { anchors.centerIn: parent; text: "lock"; color: Theme.fg; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 15 }
                         }
                         Rectangle {
                             visible: r.manage && r.app.profiles.length > 1
                             anchors.fill: parent; radius: 56; color: "#99000000"
-                            Text { anchors.centerIn: parent; text: Theme.trash; color: Theme.error; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 34 }
+                            Txt { anchors.centerIn: parent; text: Theme.trash; color: Theme.error; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 34 }
                         }
                     }
-                    Text { y: 122; width: parent.width; text: pc.modelData.name; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 16; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
+                    Txt { y: 122; width: parent.width; text: pc.modelData.name; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 16; font.weight: Font.DemiBold; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
                     MouseArea { id: pma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { if (!r.manage || r.app.profiles.length > 1) r.choose(pc.modelData) } }
                 }
             }
@@ -86,8 +85,8 @@ Rectangle {
                 scale: ama.pressed ? 0.97 : 1
                 Behavior on scale { NumberAnimation { duration: Theme.quick; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
                 Rectangle { x: 4; width: 112; height: 112; radius: 56; color: "transparent"; border.width: 2; border.color: Theme.outline
-                    Text { anchors.centerIn: parent; text: Theme.add; color: Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 30 } }
-                Text { y: 122; width: parent.width; text: "Add profile"; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter }
+                    Txt { anchors.centerIn: parent; text: Theme.add; color: Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 30 } }
+                Txt { y: 122; width: parent.width; text: "Add profile"; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 16; horizontalAlignment: Text.AlignHCenter }
                 MouseArea { id: ama; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { r.mode = "add"; r.error = ""; nameField.text = ""; newPin.text = ""; nameField.forceActiveFocus() } }
             }
         }
@@ -99,7 +98,7 @@ Rectangle {
             onClicked: r.manage = !r.manage
         }
 
-        // ---- pin ----
+        // pin
         Column {
             visible: r.mode === "pin"
             anchors.horizontalCenter: parent.horizontalCenter
@@ -114,7 +113,7 @@ Rectangle {
                 background: Rectangle { radius: 27; color: Theme.container; border.width: pinField.activeFocus ? 2 : 0; border.color: Theme.primary }
                 onAccepted: r.submitPin()
             }
-            Text { visible: r.error !== ""; anchors.horizontalCenter: parent.horizontalCenter; text: r.error; color: Theme.error; font.family: Theme.bodyFont; font.pixelSize: 14 }
+            Txt { visible: r.error !== ""; anchors.horizontalCenter: parent.horizontalCenter; text: r.error; color: Theme.error; font.family: Theme.bodyFont; font.pixelSize: 14 }
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 10
@@ -123,17 +122,17 @@ Rectangle {
             }
         }
 
-        // ---- delete (no PIN) ----
+        // delete
         Row {
             visible: r.mode === "delete"
             anchors.horizontalCenter: parent.horizontalCenter
             spacing: 10
-            Text { text: "Its playlists and likes are deleted too."; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 15; anchors.verticalCenter: parent.verticalCenter }
+            Txt { text: "Its playlists and likes are deleted too."; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 15; anchors.verticalCenter: parent.verticalCenter }
             PillButton { text: "Cancel"; variant: "text"; onClicked: r.reset() }
             PillButton { text: "Remove"; variant: "filled"; onClicked: { r.pinAction = "delete"; pinField.text = ""; r.submitPin() } }
         }
 
-        // ---- add ----
+        // add
         Column {
             visible: r.mode === "add"
             anchors.horizontalCenter: parent.horizontalCenter
@@ -168,7 +167,7 @@ Rectangle {
                 background: Rectangle { radius: 25; color: Theme.container; border.width: newPin.activeFocus ? 2 : 0; border.color: Theme.primary }
                 onAccepted: mk.clicked()
             }
-            Text { visible: r.error !== ""; text: r.error; color: Theme.error; font.family: Theme.bodyFont; font.pixelSize: 14 }
+            Txt { visible: r.error !== ""; text: r.error; color: Theme.error; font.family: Theme.bodyFont; font.pixelSize: 14 }
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 10

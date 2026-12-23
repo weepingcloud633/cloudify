@@ -1,5 +1,4 @@
-//! Music files on this computer: scan folders, read tags, hand the result to the UI as tracks whose
-//! id is `local:<path>` (the audio thread plays those straight from disk).
+//! Track ids are `local:<path>`.
 use lofty::prelude::*;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -44,7 +43,6 @@ fn track(p: &Path) -> Option<Value> {
     Some(json!({"id": format!("local:{}", p.to_string_lossy()), "title": title, "artist": artist, "album": album, "dur": dur, "thumb": ""}))
 }
 
-/// Every music file under `folders`, sorted by artist then title.
 pub fn scan(folders: &[String]) -> Vec<Value> {
     let mut files = Vec::new();
     for f in folders {
@@ -60,7 +58,7 @@ pub fn scan(folders: &[String]) -> Vec<Value> {
     out
 }
 
-/// The folders to scan: the ones the person added, or their Music folder.
+/// the user's folders, or Music
 pub fn folders() -> Vec<String> {
     let s = crate::settings::get();
     let mut v: Vec<String> = s["localFolders"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();

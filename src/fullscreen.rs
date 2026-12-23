@@ -1,5 +1,3 @@
-//! Real fullscreen for the frameless window: it covers the whole monitor, taskbar included, with no
-//! border, shadow or rounded corners, and goes back exactly as it was.
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{HWND, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
@@ -15,7 +13,7 @@ struct Saved {
 
 static SAVED: Mutex<Option<Saved>> = Mutex::new(None);
 
-/// Enter or leave fullscreen. False when there is no window or nothing to do.
+/// false if there is no window or nothing changes
 pub fn set(hwnd: isize, on: bool) -> bool {
     if hwnd == 0 {
         return false;

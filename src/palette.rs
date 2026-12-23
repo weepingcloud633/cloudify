@@ -1,4 +1,3 @@
-//! Pick a seed colour from album art: the most vivid common hue.
 use std::collections::HashMap;
 use std::io::Read;
 use std::sync::Mutex;
@@ -6,13 +5,14 @@ use std::sync::Mutex;
 type Analysis = (String, Vec<String>);
 static CACHE: Mutex<Option<HashMap<String, Analysis>>> = Mutex::new(None);
 
-/// The seed colour plus up to five swatches (most weighty hues first) for the immersive backdrop.
+/// the seed plus up to five swatches, heaviest first
 pub fn analyse(url: &str) -> Result<Analysis, String> {
     if let Some(c) = CACHE.lock().unwrap().as_ref().and_then(|m| m.get(url)) {
         return Ok(c.clone());
     }
     let mut buf = Vec::new();
     ureq::get(url)
+        .timeout(std::time::Duration::from_secs(20))
         .call()
         .map_err(|e| e.to_string())?
         .into_reader()
@@ -20,7 +20,7 @@ pub fn analyse(url: &str) -> Result<Analysis, String> {
         .read_to_end(&mut buf)
         .map_err(|e| e.to_string())?;
     let img = image::load_from_memory(&buf).map_err(|e| e.to_string())?.thumbnail(32, 32).to_rgb8();
-    // 12 hue buckets weighted by saturation * value
+    // weighted by saturation * value
     let mut sum = [[0f64; 4]; 12];
     let mut avg = [0f64; 3];
     for p in img.pixels() {
@@ -47,7 +47,7 @@ pub fn analyse(url: &str) -> Result<Analysis, String> {
     order.sort_by(|a, b| b[3].partial_cmp(&a[3]).unwrap());
     let mut swatches: Vec<String> = order.iter().take(5).map(|b| hex_of(b)).collect();
     if swatches.len() < 2 {
-        // a black, white or grey cover: use its own tones, light to dark, so the backdrop stays neutral
+        // a grey cover keeps its own tones
         let mut px: Vec<[f64; 3]> = img.pixels().map(|p| [p[0] as f64, p[1] as f64, p[2] as f64]).collect();
         px.sort_by(|a, b| (a[0] + a[1] + a[2]).partial_cmp(&(b[0] + b[1] + b[2])).unwrap());
         let n = px.len().max(1);

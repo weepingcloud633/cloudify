@@ -1,4 +1,3 @@
-//! Listening history: one line per finished play, summed up for the Stats page.
 use crate::profiles;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -12,14 +11,13 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Record that `secs` seconds of a song were heard.
 pub fn log_play(track: &Value, secs: u64) {
     let id = track["id"].as_str().unwrap_or("");
     if id.is_empty() || secs < 20 {
         return;
     }
     let line = json!({"t": now(), "id": id, "title": track["title"], "artist": track["artist"], "thumb": track["thumb"], "secs": secs});
-    // keep the file small: past 3 MB the older half goes
+    // past 3 MB the older half goes
     if std::fs::metadata(file()).map(|m| m.len() > 3_000_000).unwrap_or(false) {
         if let Ok(text) = std::fs::read_to_string(file()) {
             let lines: Vec<&str> = text.lines().collect();
@@ -31,7 +29,7 @@ pub fn log_play(track: &Value, secs: u64) {
     }
 }
 
-/// `{totalSecs, plays, weekSecs, songs:[{id,title,artist,thumb,plays}], artists:[{name,secs,plays}], days:[secs x14]}`
+/// `{totalSecs, plays, weekSecs, songs, artists, days: [secs x14]}`
 pub fn summary() -> Value {
     let text = std::fs::read_to_string(file()).unwrap_or_default();
     let off = crate::paths::utc_offset_secs();

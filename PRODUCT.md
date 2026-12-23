@@ -9,7 +9,7 @@ Product (Operate mode): an app used for hours. Scanability and responsiveness ou
 Listeners who keep their music in playlists and move between services (Spotify exports, YouTube links, friends' share codes).
 
 ## Visual direction
-Material 3 Expressive, taken from Swiftify (GPL-3.0): tonal surfaces coloured from the playing album art, scalloped and wavy shapes, a floating pill player bar, a liquid blurred backdrop in the immersive player. Dark first.
+Material 3 Expressive, taken from Swiftify (GPL-3.0): tonal surfaces coloured from the playing album art, a liquid blurred backdrop in the immersive player. Dark first. Two layouts, chosen in Settings: Spotify (library panel, search in the top bar, player along the bottom) and Cloudify (the original home page, sidebar, scalloped and wavy shapes, floating pill player). Playlist, artist, album and search pages are the same in both.
 
 ## Principles
 1. Music first: the player bar is always reachable; nothing blocks playback.

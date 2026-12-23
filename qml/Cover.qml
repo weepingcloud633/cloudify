@@ -1,19 +1,21 @@
 ﻿import QtQuick
 
-// Album art with rounded or scalloped edges (Swiftify's rounded_image.frag).
+// Swiftify's rounded_image.frag.
 Item {
     id: r
     property string source: ""
     property real radius: 16
-    property real waviness: 0          // scallop depth in px; 0 = plain rounded
-    property real ringWaves: 0         // >0 makes the edge a wavy circle
+    property real waviness: 0 // px; 0 = plain rounded
+    property real ringWaves: 0 // >0: wavy circle
     property real ringAmplitude: 0
     property color ringColor: Theme.primary
     property real spin: 0
     readonly property bool ready: img.status === Image.Ready
-    // ask for a size that suits where it is shown: music thumbnails come in whatever size the list used
+    // thumbnails come in any size: ask for the right one
     readonly property int px: Math.min(1024, Math.max(256, Math.ceil(Math.max(width, height) * 2 / 256) * 256))
+    // no plain http, and no file on a network path: Windows would log in to that server
     function sharp(u) {
+        if (!/^(https:\/\/|file:\/\/\/[A-Za-z]:\/)/.test(u)) return ""
         if (u.indexOf("googleusercontent.com") >= 0 || u.indexOf("ggpht.com") >= 0)
             return u.replace(/=w\d+-h\d+/, "=w" + px + "-h" + px).replace(/=s\d+/, "=s" + px)
         if (u.indexOf("i.ytimg.com") >= 0) return u.replace(/\/(default|mqdefault)\.jpg/, "/hqdefault.jpg")

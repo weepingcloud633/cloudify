@@ -11,7 +11,7 @@ Item {
     property bool chevron: false
     property bool open: false
     signal clicked()
-    signal rightClicked()
+    signal rightClicked(point pos)
 
     height: 44
     scale: ma.pressed ? 0.98 : 1
@@ -34,7 +34,7 @@ Item {
             width: 32; height: 32; anchors.verticalCenter: parent.verticalCenter
             Rectangle { anchors.fill: parent; radius: 16; color: Theme.primary; opacity: r.selected && r.cover === "" ? 1 : 0; scale: r.selected ? 1 : 0.6; Behavior on opacity { NumberAnimation { duration: Theme.quick } } Behavior on scale { NumberAnimation { duration: Theme.normal; easing.type: Easing.OutBack } } }
             Cover { visible: r.cover !== ""; anchors.fill: parent; radius: 9; source: r.cover }
-            Text {
+            Txt {
                 visible: r.cover === ""
                 anchors.centerIn: parent
                 text: r.icon
@@ -44,7 +44,7 @@ Item {
                 Behavior on font.pixelSize { NumberAnimation { duration: Theme.quick } }
             }
         }
-        Text {
+        Txt {
             visible: false
             text: r.icon
             color: r.selected ? Theme.fgPrimaryContainer : Theme.fgVariant
@@ -52,7 +52,7 @@ Item {
             font.pixelSize: 24
             anchors.verticalCenter: parent.verticalCenter
         }
-        Text {
+        Txt {
             text: r.text
             color: r.selected ? Theme.fgPrimaryContainer : Theme.fg
             font.family: Theme.bodyFont
@@ -63,9 +63,9 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
         }
     }
-    Text {
+    Txt {
         id: trail
-        visible: r.trailing !== ""
+        visible: r.trailing !== "" && r.width > 100
         text: r.trailing
         color: Theme.fgVariant
         font.family: Theme.bodyFont
@@ -74,9 +74,9 @@ Item {
         anchors.rightMargin: 16
         anchors.verticalCenter: parent.verticalCenter
     }
-    Text {
+    Txt {
         id: extra
-        visible: r.pinned || r.chevron
+        visible: (r.pinned || r.chevron) && r.width > 100
         text: r.chevron ? "expand_more" : "push_pin"
         color: r.chevron ? Theme.fgVariant : Theme.primary
         font.family: Theme.iconFont; renderType: Text.NativeRendering
@@ -85,5 +85,5 @@ Item {
         Behavior on rotation { NumberAnimation { duration: Theme.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
         anchors.right: parent.right; anchors.rightMargin: 16; anchors.verticalCenter: parent.verticalCenter
     }
-    MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => m.button === Qt.RightButton ? r.rightClicked() : r.clicked() }
+    MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => m.button === Qt.RightButton ? r.rightClicked(ma.mapToItem(null, m.x, m.y)) : r.clicked() }
 }

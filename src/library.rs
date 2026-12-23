@@ -1,4 +1,3 @@
-//! Playlists, liked songs, share codes and playlist import.
 use crate::ytm;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
@@ -15,18 +14,25 @@ fn file() -> std::path::PathBuf {
     crate::profiles::dir().join("library.json")
 }
 
-/// Forget the cached library (after a profile switch).
 pub fn reset() {
     *LIB.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+fn read<R>(f: impl FnOnce(&Value) -> R) -> R {
+    locked(|v| f(v), false)
+}
+
 fn with<R>(f: impl FnOnce(&mut Value) -> R) -> R {
+    locked(f, true)
+}
+
+fn locked<R>(f: impl FnOnce(&mut Value) -> R, save: bool) -> R {
     let mut g = LIB.lock().unwrap_or_else(|e| e.into_inner());
     let v = g.get_or_insert_with(|| {
         let bytes = std::fs::read(file()).ok();
         let parsed: Option<Value> = bytes.as_ref().and_then(|b| serde_json::from_slice(b).ok());
         if bytes.is_some() && parsed.is_none() {
-            // unreadable: keep a copy instead of overwriting it with an empty library on the next save
+            // unreadable: keep a copy, or the next save would wipe it
             let _ = std::fs::copy(file(), file().with_extension("bad"));
         }
         parsed.filter(|v| v.is_object()).unwrap_or_else(|| json!({"liked": [], "playlists": []}))
@@ -36,7 +42,16 @@ fn with<R>(f: impl FnOnce(&mut Value) -> R) -> R {
             v[k] = json!([]);
         }
     }
+    // a playlist without tracks must not crash the app
+    for p in v["playlists"].as_array_mut().into_iter().flatten().filter(|p| p.is_object()) {
+        if !p["tracks"].is_array() {
+            p["tracks"] = json!([]);
+        }
+    }
     let r = f(v);
+    if !save {
+        return r;
+    }
     let tmp = file().with_extension("tmp");
     if std::fs::write(&tmp, serde_json::to_vec(v).unwrap_or_default()).is_ok() {
         let _ = std::fs::rename(&tmp, file());
@@ -49,7 +64,6 @@ fn new_id() -> String {
     format!("{:x}", t)
 }
 
-/// Keep only the fields a share file needs.
 fn slim(t: &Value) -> Value {
     json!({
         "id": t["id"], "title": t["title"], "artist": t["artist"],
@@ -58,7 +72,7 @@ fn slim(t: &Value) -> Value {
 }
 
 pub fn snapshot() -> Value {
-    with(|v| v.clone())
+    read(|v| v.clone())
 }
 
 pub fn create_playlist(name: &str, tracks: Vec<Value>, desc: &str) -> Value {
@@ -86,18 +100,34 @@ pub fn remove_from_playlist(id: &str, song: &str) {
     });
 }
 
+/// by place: duplicates can share an id
+pub fn remove_at(id: &str, places: &[usize]) {
+    with(|v| {
+        if let Some(pl) = v["playlists"].as_array_mut().and_then(|a| a.iter_mut().find(|p| p["id"] == id)) {
+            let mut i = 0;
+            pl["tracks"].as_array_mut().unwrap().retain(|_| {
+                i += 1;
+                !places.contains(&(i - 1))
+            });
+        }
+    });
+}
+
 pub fn delete_playlist(id: &str) {
     with(|v| v["playlists"].as_array_mut().unwrap().retain(|p| p["id"] != id));
 }
 
-fn local_path(src: &str) -> String {
-    let s = src.strip_prefix("file:///").unwrap_or(src);
+/// file URL to path; plain paths pass through
+pub fn local_path(src: &str) -> String {
+    let Some(rest) = src.strip_prefix("file:") else { return src.to_string() };
+    // file:///C:/x is a drive, file://server/x a share
+    let s = rest.strip_prefix("///").unwrap_or(rest);
     let mut out = Vec::new();
     let b = s.as_bytes();
     let mut i = 0;
     while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() + 0 && i + 2 <= b.len() - 1 {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+        if b[i] == b'%' {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -109,7 +139,6 @@ fn local_path(src: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Centre-crop a picked image to a square cover and keep it in the profile folder.
 fn store_cover(id: &str, src: &str) -> Result<String, String> {
     let path = local_path(src);
     let img = image::open(&path).map_err(|e| format!("That image could not be used: {e}"))?;
@@ -118,7 +147,7 @@ fn store_cover(id: &str, src: &str) -> Result<String, String> {
     let dir = crate::profiles::dir().join("covers");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    // a new file name makes the image reload when the cover changes; older covers of this playlist go
+    // a new name makes the image reload
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             if e.file_name().to_string_lossy().starts_with(&format!("{id}-")) {
@@ -131,8 +160,7 @@ fn store_cover(id: &str, src: &str) -> Result<String, String> {
     Ok(format!("file:///{}", out.to_string_lossy().replace('\\', "/")))
 }
 
-/// Create (empty `id`) or edit a playlist. `cover`: "" keeps it, "none" clears it, "design:N" picks a
-/// generated design, anything else is an image file.
+/// empty `id` creates. `cover`: "" keeps, "none" clears, "design:N", or an image path
 pub fn save_playlist(id: &str, name: &str, desc: &str, cover: &str) -> Result<Value, String> {
     let name = name.trim();
     if name.is_empty() {
@@ -157,8 +185,7 @@ pub fn save_playlist(id: &str, name: &str, desc: &str, cover: &str) -> Result<Va
     .ok_or_else(|| "Playlist not found".to_string())
 }
 
-/// Mark a song as "disliked" (never recommended) or "excluded" (left out of the taste profile).
-/// `kind` is one of those two words; an empty `id` with `on == false` clears the whole list.
+/// `kind`: "disliked" or "excluded"; empty `id` with `on == false` clears it
 pub fn set_flag(kind: &str, id: &str, on: bool) {
     if kind != "disliked" && kind != "excluded" {
         return;
@@ -178,7 +205,7 @@ pub fn set_flag(kind: &str, id: &str, on: bool) {
         if on {
             list.push(json!(id));
         }
-        // a song you dislike is no longer a song you like
+        // disliked means no longer liked
         if kind == "disliked" && on {
             if let Some(liked) = v["liked"].as_array_mut() {
                 liked.retain(|t| t["id"].as_str() != Some(id));
@@ -187,12 +214,11 @@ pub fn set_flag(kind: &str, id: &str, on: bool) {
     });
 }
 
-/// Ids a kind of flag holds ("disliked" or "excluded").
 pub fn flagged(kind: &str) -> std::collections::HashSet<String> {
-    with(|v| v[kind].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default())
+    read(|v| v[kind].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default())
 }
 
-/// Hide a song in one playlist (it stays in the playlist, out of sight) or show it again.
+/// it stays in the playlist, out of sight
 pub fn hide_in_playlist(playlist: &str, song: &str, on: bool) {
     with(|v| {
         if let Some(pl) = v["playlists"].as_array_mut().and_then(|a| a.iter_mut().find(|p| p["id"] == playlist)) {
@@ -208,7 +234,6 @@ pub fn hide_in_playlist(playlist: &str, song: &str, on: bool) {
     });
 }
 
-/// Pin or unpin a playlist in the sidebar.
 pub fn toggle_pin(id: &str) {
     with(|v| {
         if let Some(pl) = v["playlists"].as_array_mut().and_then(|a| a.iter_mut().find(|p| p["id"] == id)) {
@@ -231,12 +256,14 @@ pub fn toggle_like(track: &Value) -> bool {
     })
 }
 
-// ---- share codes and files ----
+// share codes and files
 
 pub fn playlist_payload(id: &str, by: &str) -> Option<Value> {
-    with(|v| {
+    read(|v| {
         let pl = v["playlists"].as_array()?.iter().find(|p| p["id"] == id)?;
-        Some(json!({"app": "cloud-music", "v": 1, "kind": "playlist", "name": pl["name"], "desc": pl["desc"], "by": by, "tracks": pl["tracks"]}))
+        // local files stay out: their ids are paths on this computer
+        let tracks: Vec<&Value> = pl["tracks"].as_array()?.iter().filter(|t| !t["id"].as_str().unwrap_or("").starts_with("local:")).collect();
+        Some(json!({"app": "cloud-music", "v": 1, "kind": "playlist", "name": pl["name"], "desc": pl["desc"], "by": by, "tracks": tracks}))
     })
 }
 
@@ -253,7 +280,7 @@ pub fn encode(obj: &Value, strip_thumbs: bool) -> String {
     format!("{CODE_PREFIX}{}", URL_SAFE_NO_PAD.encode(z.finish().unwrap_or_default()))
 }
 
-/// Accepts a CLOUD- code, or the raw JSON of a .cloud file.
+/// a CLOUD- code or raw .cloud JSON
 pub fn decode(text: &str) -> Result<Value, String> {
     let s = text.trim();
     let obj: Value = if let Some(i) = s.find(CODE_PREFIX) {
@@ -274,36 +301,61 @@ pub fn decode(text: &str) -> Result<Value, String> {
     }
 }
 
+/// A share comes from someone else: only YouTube songs with pictures from known hosts get in.
+/// A `local:` id or a file:// picture could make Windows log in to a stranger's server.
+fn shared_tracks(v: &Value) -> Vec<Value> {
+    let text = |x: &Value| x.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect::<String>();
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| {
+            let id = t["id"].as_str().filter(|i| i.len() == 11 && crate::stream::safe_id(i))?;
+            let thumb = t["thumb"].as_str().filter(|u| known_picture(u)).map(String::from).unwrap_or_else(|| format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"));
+            Some(json!({"id": id, "title": text(&t["title"]), "artist": text(&t["artist"]), "album": text(&t["album"]), "dur": t["dur"].as_f64().unwrap_or(0.0).clamp(0.0, 86_400.0) as u64, "thumb": thumb}))
+        })
+        .take(10_000)
+        .collect()
+}
+
+fn known_picture(url: &str) -> bool {
+    let host = url.strip_prefix("https://").and_then(|r| r.split(['/', '?', '#', '\\']).next()).unwrap_or("");
+    ["ytimg.com", "googleusercontent.com", "ggpht.com", "scdn.co"].iter().any(|h| host.strip_suffix(h).is_some_and(|s| s.is_empty() || s.ends_with('.')))
+}
+
+fn shared_text(v: &Value, or: &str, max: usize) -> String {
+    let s: String = v.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect();
+    if s.trim().is_empty() { or.into() } else { s }
+}
+
 pub fn import_payload(obj: &Value) -> Result<Value, String> {
     match obj["kind"].as_str() {
         Some("playlist") => {
-            let tracks = obj["tracks"].as_array().cloned().unwrap_or_default();
-            let name = obj["name"].as_str().unwrap_or("Imported playlist");
-            Ok(create_playlist(name, tracks, obj["desc"].as_str().unwrap_or("")))
+            let name = shared_text(&obj["name"], "Imported playlist", 80);
+            Ok(create_playlist(&name, shared_tracks(&obj["tracks"]), &shared_text(&obj["desc"], "", 300)))
         }
         Some("profile") => {
             let mut first = Value::Null;
-            for p in obj["playlists"].as_array().cloned().unwrap_or_default() {
-                let pl = create_playlist(p["name"].as_str().unwrap_or("Playlist"), p["tracks"].as_array().cloned().unwrap_or_default(), p["desc"].as_str().unwrap_or(""));
+            for p in obj["playlists"].as_array().into_iter().flatten().take(500) {
+                let pl = create_playlist(&shared_text(&p["name"], "Playlist", 80), shared_tracks(&p["tracks"]), &shared_text(&p["desc"], "", 300));
                 if first.is_null() {
                     first = pl;
                 }
             }
-            for t in obj["liked"].as_array().cloned().unwrap_or_default().iter().rev() {
-                with(|v| {
-                    let liked = v["liked"].as_array_mut().unwrap();
+            with(|v| {
+                let liked = v["liked"].as_array_mut().unwrap();
+                for t in shared_tracks(&obj["liked"]).iter().rev() {
                     if !liked.iter().any(|x| x["id"] == t["id"]) {
                         liked.insert(0, slim(t));
                     }
-                });
-            }
+                }
+            });
             Ok(first)
         }
         _ => Err("Unknown share type".into()),
     }
 }
 
-// ---- reading a playlist from CSV or pasted lines ----
+// import from CSV or pasted lines
 
 pub struct Wanted {
     pub title: String,
@@ -318,6 +370,9 @@ pub struct Parsed {
 }
 
 fn parse_csv(text: &str) -> Vec<Vec<String>> {
+    // one separator per file: "A;B" in a comma file is one cell
+    let head = text.lines().next().unwrap_or("");
+    let sep = [',', ';', '\t'].into_iter().rev().max_by_key(|s| head.matches(*s).count()).unwrap_or(',');
     let mut rows = Vec::new();
     let (mut row, mut cell, mut q) = (Vec::new(), String::new(), false);
     let mut it = text.chars().peekable();
@@ -335,7 +390,7 @@ fn parse_csv(text: &str) -> Vec<Vec<String>> {
             }
         } else if c == '"' {
             q = true;
-        } else if c == ',' || c == ';' || c == '\t' {
+        } else if c == sep {
             row.push(std::mem::take(&mut cell));
         } else if c == '\n' || c == '\r' {
             if c == '\r' && it.peek() == Some(&'\n') {
@@ -400,7 +455,12 @@ pub fn from_lines(text: &str) -> Parsed {
         if l.is_empty() || l.contains("open.spotify.com/") {
             continue;
         }
-        l = l.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start_matches(['.', ')', ':', '-', '*', '•', ' ']);
+        // "1. Song" loses its number, "99 Luftballons" keeps it
+        let after = l.trim_start_matches(|c: char| c.is_ascii_digit());
+        if after.len() < l.len() && after.starts_with(['.', ')', ':']) {
+            l = &after[1..];
+        }
+        l = l.trim_start_matches(['-', '*', '•', ' ']);
         let (mut title, mut artist) = (l.to_string(), String::new());
         if let Some((a, t)) = l.split_once(" - ").or_else(|| l.split_once(" – ")).or_else(|| l.split_once(" — ")) {
             artist = a.trim().into();
@@ -429,7 +489,7 @@ fn norm(s: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Find the best catalog match for a wanted song (title + artist + length scoring).
+/// scored on title, artist and length
 pub fn match_song(w: &Wanted) -> Option<Value> {
     let q = if w.artist.is_empty() { if w.raw.is_empty() { w.title.clone() } else { w.raw.clone() } } else { format!("{} {}", w.title, w.artist) };
     let found = ytm::search_songs(&q.chars().take(150).collect::<String>()).ok()?;
@@ -468,6 +528,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_hostile_share_loses_its_paths_and_foreign_links() {
+        let t = |id: &str, thumb: &str| json!({"id": id, "title": "a\u{7}b", "thumb": thumb, "dur": -5});
+        let got = shared_tracks(&json!([
+            t("local:\\\\evil\\share\\x.mp3", ""),
+            t("--exec calc", ""),
+            t("abcdefghijk", "file://evil/x.jpg"),
+            t("abcdefghij1", "https://evil.example/i.ytimg.com/x.jpg"),
+            t("abcdefghij2", "https://evilytimg.com/x.jpg"),
+            t("abcdefghij3", "https://lh3.googleusercontent.com/x=w60"),
+        ]));
+        assert_eq!(got.len(), 4);
+        assert!(got[..3].iter().all(|x| x["thumb"].as_str().unwrap().starts_with("https://i.ytimg.com/vi/")));
+        assert_eq!(got[3]["thumb"], "https://lh3.googleusercontent.com/x=w60");
+        assert!(got[0]["title"] == "ab" && got[0]["dur"] == 0);
+        assert!(!known_picture("https://evil\\.ytimg.com/x") && !known_picture("http://i.ytimg.com/x"));
+        // the parser refuses extreme nesting instead of running out of stack
+        assert!(decode(&"[".repeat(200_000)).is_err());
+    }
+
+    #[test]
     fn code_roundtrip() {
         let obj = json!({"app": "cloud-music", "v": 1, "kind": "playlist", "name": "x", "tracks": [{"id": "a", "title": "T", "artist": "A", "album": "", "dur": 3, "thumb": "u"}]});
         let code = encode(&obj, true);
@@ -486,5 +566,18 @@ mod tests {
         let l = from_lines("1. Daft Punk - Get Lucky\nGet Lucky by Daft Punk\n");
         assert_eq!((l.songs[0].artist.as_str(), l.songs[0].title.as_str()), ("Daft Punk", "Get Lucky"));
         assert_eq!(l.songs[1].artist, "Daft Punk");
+        let l = from_lines("99 Luftballons by Nena\n2) 24K Magic\n- 7 Rings\n");
+        assert_eq!(l.songs.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["99 Luftballons", "24K Magic", "7 Rings"]);
+        let p = from_csv("Track Name,Artist Name(s),Album\nSong,A;B,Record\n").unwrap();
+        assert_eq!((p.songs[0].title.as_str(), p.songs[0].artist.as_str()), ("Song", "A"));
+        assert_eq!(from_csv("Title;Artist\nSong;Someone, Else\n").unwrap().songs[0].title, "Song");
+    }
+
+    #[test]
+    fn file_urls() {
+        assert_eq!(local_path("file:///C:/My%20Music/%D9%85.csv"), "C:/My Music/م.csv");
+        assert_eq!(local_path("file:///C:/100%é.csv"), "C:/100%é.csv");
+        assert_eq!(local_path("file://nas/a%20b"), "//nas/a b");
+        assert_eq!(local_path("C:/50%25 off.csv"), "C:/50%25 off.csv");
     }
 }

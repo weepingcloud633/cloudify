@@ -1,8 +1,6 @@
 ﻿import QtQuick
 
-// The immersive player's backdrop: the cover's own palette poured into a slow fluid that swells
-// with the bass (Swiftify's liquid field, shaders/liquid_backdrop.frag). Drawn small and stretched
-// up, which blurs it for free. It ignores the app theme on purpose: it is the song's colour.
+// Swiftify's liquid_backdrop.frag. Drawn small and stretched, which blurs it for free.
 Item {
     id: r
     property vector4d energy: Qt.vector4d(0.1, 0.1, 0.1, 0.1)
@@ -16,7 +14,7 @@ Item {
         var s = Theme.swatches
         if (s.length > 0) {
             var c = Qt.color(s[i % s.length])
-            // a grey cover gives a grey backdrop: no hue, no added colour
+            // a grey cover gives a grey backdrop
             if (c.hslSaturation < 0.1) return Qt.hsla(0, 0, Math.max(0.08, Math.min(0.5, c.hslLightness * 0.9)), 1)
             return Qt.hsla(c.hslHue, Math.min(0.9, c.hslSaturation * 1.1 + 0.08), Math.max(0.2, Math.min(0.56, c.hslLightness)), 1)
         }

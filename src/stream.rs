@@ -1,15 +1,31 @@
-//! Resolve a track, download it into the cache while it plays, and serve byte ranges
-//! out of the growing file on 127.0.0.1.
+//! Lock order: the track map, a track's `st`, then its `path`.
 use crate::{paths, ytdlp};
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const CHUNK: u64 = 4 * 1024 * 1024;
-/// (bytes, files) of audio in the cache.
+
+/// decoder reads waiting for bytes
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+pub fn waiting() -> bool {
+    WAITING.load(Ordering::Relaxed) > 0
+}
+
+fn in_use(p: &Path) -> bool {
+    tracks().lock().unwrap().values().any(|t| {
+        // the map holds one reference; any other is a user
+        let held = Arc::strong_count(t) > 1 || t.st.lock().unwrap().started_only();
+        held && *t.path.lock().unwrap() == p
+    })
+}
+
+/// (bytes, files)
 pub fn cache_usage() -> (u64, usize) {
     let Ok(rd) = fs::read_dir(audio_dir()) else { return (0, 0) };
     rd.flatten()
@@ -18,24 +34,19 @@ pub fn cache_usage() -> (u64, usize) {
         .fold((0, 0), |(b, n), m| (b + m.len(), n + 1))
 }
 
-/// Delete cached audio that is not being played right now; returns the bytes freed.
+/// skips tracks in use; returns bytes freed
 pub fn clear_cache() -> u64 {
     let Ok(rd) = fs::read_dir(audio_dir()) else { return 0 };
     let mut freed = 0;
     for e in rd.flatten() {
         let p = e.path();
-        let busy = tracks().lock().unwrap().values().any(|t| {
-            let tp = t.path.lock().unwrap().clone();
-            p == tp || p == PathBuf::from(format!("{}.ok", tp.display()))
-        });
-        if busy {
+        let audio = if p.extension().is_some_and(|x| x == "ok") { p.with_extension("") } else { p.clone() };
+        if in_use(&audio) {
             continue;
         }
         freed += e.metadata().map(|m| m.len()).unwrap_or(0);
         let _ = fs::remove_file(&p);
     }
-    // forget finished entries so a cleared track is fetched again
-    tracks().lock().unwrap().retain(|_, t| !t.st.lock().unwrap().done || fs::metadata(&*t.path.lock().unwrap()).is_ok());
     freed
 }
 
@@ -49,6 +60,12 @@ struct State {
     done: bool,
     started: bool,
     err: Option<String>,
+}
+
+impl State {
+    fn started_only(&self) -> bool {
+        self.started && !self.done
+    }
 }
 
 pub struct Track {
@@ -67,22 +84,15 @@ fn audio_dir() -> PathBuf {
     paths::dir("cache/audio")
 }
 
-fn mime(ext: &str) -> &'static str {
-    match ext {
-        "webm" => "audio/webm",
-        "opus" => "audio/ogg",
-        "mp3" => "audio/mpeg",
-        _ => "audio/mp4",
-    }
-}
-
-fn safe_id(v: &str) -> bool {
+pub fn safe_id(v: &str) -> bool {
     !v.is_empty() && v.len() <= 20 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Get ready to play `vid`: use the cache, or resolve and start downloading.
-/// A music file on this computer, as a finished track.
 pub fn local(path: &str) -> Result<Arc<Track>, String> {
+    // a network path makes Windows log in to that server, so only the user's own folders may be on one
+    if path.starts_with(['\\', '/']) && !crate::local::folders().iter().any(|f| f.len() > 4 && path.starts_with(f.as_str()) && !path.contains("..")) {
+        return Err("error: that file is not in one of your music folders".into());
+    }
     let p = PathBuf::from(path);
     let md = fs::metadata(&p).map_err(|e| format!("error: cannot open the file ({e})"))?;
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -95,25 +105,20 @@ pub fn local(path: &str) -> Result<Arc<Track>, String> {
 }
 
 impl Track {
-    /// The file extension, for the decoder's format hint.
     pub fn extension(&self) -> String {
         self.st.lock().unwrap().ext.clone()
     }
 }
 
-/// Ids of the songs whose audio is on this computer (offline mode plays these).
 pub fn cached_ids() -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(rd) = fs::read_dir(audio_dir()) {
         for e in rd.flatten() {
+            // "<id>.<ext>.ok" marks a complete download
             let name = e.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".part") || name.ends_with(".tmp") {
-                continue;
-            }
-            if let Some(stem) = name.rsplit_once('.').map(|x| x.0) {
-                if e.metadata().map(|m| m.len() > 10_000).unwrap_or(false) {
-                    out.push(stem.to_string());
-                }
+            let Some(audio) = name.strip_suffix(".ok") else { continue };
+            if let Some((id, _)) = audio.rsplit_once('.').filter(|_| audio_dir().join(audio).is_file()) {
+                out.push(id.to_string());
             }
         }
     }
@@ -126,6 +131,10 @@ pub fn prepare(vid: &str) -> Result<Arc<Track>, String> {
     }
     let t = {
         let mut map = tracks().lock().unwrap();
+        // the cache may have been trimmed since
+        if map.get(vid).is_some_and(|t| t.st.lock().unwrap().done && !t.path.lock().unwrap().is_file()) {
+            map.remove(vid);
+        }
         map.entry(vid.to_string())
             .or_insert_with(|| {
                 Arc::new(Track {
@@ -151,13 +160,17 @@ pub fn prepare(vid: &str) -> Result<Arc<Track>, String> {
             return Ok(t.clone());
         }
         st.started = true;
+        st.err = None;
     }
     let fail = |t: &Arc<Track>, e: String| {
-        t.st.lock().unwrap().started = false;
+        let mut st = t.st.lock().unwrap();
+        st.started = false;
+        st.err = Some(e.clone());
+        t.cv.notify_all();
         e
     };
     let r = resolve_cached(vid).map_err(|e| fail(&t, e))?;
-    // yt-dlp already reports the size; only ask the server when it did not
+    // ask the server only if yt-dlp gave no size
     let size = if r.size > 0 {
         r.size
     } else {
@@ -167,7 +180,7 @@ pub fn prepare(vid: &str) -> Result<Arc<Track>, String> {
         }
         size
     };
-    let path = audio_dir().join(format!("{vid}.{}", r.ext));
+    let path = audio_dir().join(format!("{vid}.{}", if safe_id(&r.ext) { r.ext.as_str() } else { "m4a" }));
     {
         let mut st = t.st.lock().unwrap();
         st.url = r.url;
@@ -175,7 +188,6 @@ pub fn prepare(vid: &str) -> Result<Arc<Track>, String> {
         st.size = size;
         st.ext = r.ext;
         st.have = 0;
-        st.err = None;
     }
     *t.path.lock().unwrap() = path;
     let t2 = t.clone();
@@ -221,11 +233,21 @@ fn download(t: Arc<Track>) {
         (s.url.clone(), s.headers.clone(), s.size)
     };
     let path = t.path.lock().unwrap().clone();
-    let Ok(mut f) = File::create(&path) else { return };
+    let mut f = match File::create(&path) {
+        Ok(f) => f,
+        Err(e) => {
+            let mut st = t.st.lock().unwrap();
+            st.err = Some(format!("Could not write to the song cache: {e}"));
+            st.started = false;
+            t.cv.notify_all();
+            return;
+        }
+    };
     let mut pos = 0u64;
     let mut tries = 0u64;
     while pos < size {
         let end = (pos + CHUNK).min(size) - 1;
+        let from = pos;
         let res = req(&url, &headers, (pos, end)).and_then(|resp| {
             let mut rd = resp.into_reader();
             let mut buf = [0u8; 65536];
@@ -249,7 +271,8 @@ fn download(t: Arc<Track>) {
             }
         });
         if let Err(e) = res {
-            tries += 1;
+            // slow but moving is not a failure
+            tries = if pos > from { 1 } else { tries + 1 };
             if tries > 4 {
                 let mut st = t.st.lock().unwrap();
                 st.err = Some(format!("Download failed: {e}"));
@@ -278,7 +301,6 @@ fn download(t: Arc<Track>) {
     trim();
 }
 
-/// Delete the oldest cached files when the cache grows past the limit.
 fn trim() {
     let Ok(rd) = fs::read_dir(audio_dir()) else { return };
     let mut files: Vec<_> = rd
@@ -295,12 +317,7 @@ fn trim() {
         if total <= crate::settings::cache_limit_bytes() {
             break;
         }
-        let busy = tracks()
-            .lock()
-            .unwrap()
-            .values()
-            .any(|t| *t.path.lock().unwrap() == p && !t.st.lock().unwrap().done);
-        if !busy {
+        if !in_use(&p) {
             let _ = fs::remove_file(&p);
             let _ = fs::remove_file(format!("{}.ok", p.display()));
             total -= len;
@@ -308,103 +325,7 @@ fn trim() {
     }
 }
 
-struct Reader {
-    t: Arc<Track>,
-    file: File,
-    pos: u64,
-    end: u64,
-}
-
-impl Read for Reader {
-    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        if self.pos > self.end {
-            return Ok(0);
-        }
-        let want = ((self.end - self.pos + 1) as usize).min(out.len());
-        let deadline = Instant::now() + Duration::from_secs(30);
-        let mut st = self.t.st.lock().unwrap();
-        while st.have <= self.pos && !st.done && st.err.is_none() {
-            let (g, _) = self.t.cv.wait_timeout(st, Duration::from_millis(500)).unwrap();
-            st = g;
-            if Instant::now() > deadline {
-                return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "stalled"));
-            }
-        }
-        let avail = st.have.saturating_sub(self.pos) as usize;
-        drop(st);
-        if avail == 0 {
-            return Ok(0);
-        }
-        self.file.seek(SeekFrom::Start(self.pos))?;
-        let n = self.file.read(&mut out[..want.min(avail)])?;
-        self.pos += n as u64;
-        Ok(n)
-    }
-}
-
-/// Start the local range server; returns its port.
-pub fn serve() -> u16 {
-    let server = tiny_http::Server::http("127.0.0.1:0").expect("local server");
-    let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(0);
-    std::thread::spawn(move || {
-        for rq in server.incoming_requests() {
-            std::thread::spawn(move || handle(rq));
-        }
-    });
-    port
-}
-
-fn handle(rq: tiny_http::Request) {
-    let vid = rq.url().trim_start_matches("/s/").split('?').next().unwrap_or("").to_string();
-    let Some(t) = tracks().lock().unwrap().get(&vid).cloned() else {
-        let _ = rq.respond(tiny_http::Response::empty(404));
-        return;
-    };
-    let (size, ext) = {
-        let st = t.st.lock().unwrap();
-        (st.size, st.ext.clone())
-    };
-    if size == 0 {
-        let _ = rq.respond(tiny_http::Response::empty(404));
-        return;
-    }
-    let range = rq
-        .headers()
-        .iter()
-        .find(|h| h.field.equiv("Range"))
-        .and_then(|h| h.value.as_str().strip_prefix("bytes=").map(String::from));
-    let (start, end, partial) = match range.as_deref().and_then(|r| r.split_once('-')) {
-        Some((a, b)) => (a.parse().unwrap_or(0u64), b.parse().unwrap_or(size - 1).min(size - 1), true),
-        None => (0, size - 1, false),
-    };
-    if start > end {
-        let _ = rq.respond(tiny_http::Response::empty(416));
-        return;
-    }
-    let path = t.path.lock().unwrap().clone();
-    let Ok(file) = File::open(path) else {
-        let _ = rq.respond(tiny_http::Response::empty(404));
-        return;
-    };
-    let len = (end - start + 1) as usize;
-    let rd = Reader { t, file, pos: start, end };
-    let hdr = |k: &str, v: String| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap();
-    let resp = tiny_http::Response::new(
-        tiny_http::StatusCode(if partial { 206 } else { 200 }),
-        vec![
-            hdr("Content-Type", mime(&ext).into()),
-            hdr("Accept-Ranges", "bytes".into()),
-            hdr("Content-Range", format!("bytes {start}-{end}/{size}")),
-        ],
-        rd,
-        Some(len),
-        None,
-    );
-    let _ = rq.respond(resp);
-}
-
-/// A file that is still being downloaded, readable and seekable for the decoder: reads wait for
-/// the bytes to arrive, seeks never wait.
+/// Reads wait for the download, seeks never do.
 pub struct GrowingFile {
     t: Arc<Track>,
     file: File,
@@ -418,14 +339,17 @@ impl GrowingFile {
     }
 
     pub fn open(t: &Arc<Track>) -> Result<Self, String> {
-        // the file exists as soon as the download thread creates it
-        let deadline = Instant::now() + Duration::from_secs(20);
+        // the download thread creates the file
+        let deadline = Instant::now() + Duration::from_secs(70); // a lookup may take 60
         loop {
             let path = t.path.lock().unwrap().clone();
             if path.is_file() {
                 let size = t.st.lock().unwrap().size;
                 let file = File::open(&path).map_err(|e| e.to_string())?;
                 return Ok(GrowingFile { t: t.clone(), file, pos: 0, size });
+            }
+            if let Some(e) = t.st.lock().unwrap().err.clone() {
+                return Err(e);
             }
             if Instant::now() > deadline {
                 return Err("The track did not start downloading".into());
@@ -442,9 +366,13 @@ impl Read for GrowingFile {
         }
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut st = self.t.st.lock().unwrap();
-        while st.have <= self.pos && !st.done && st.err.is_none() {
-            st = self.t.cv.wait_timeout(st, Duration::from_millis(300)).unwrap().0;
-            if Instant::now() > deadline {
+        if st.have <= self.pos && !st.done && st.err.is_none() {
+            WAITING.fetch_add(1, Ordering::Relaxed);
+            while st.have <= self.pos && !st.done && st.err.is_none() && Instant::now() < deadline {
+                st = self.t.cv.wait_timeout(st, Duration::from_millis(300)).unwrap().0;
+            }
+            WAITING.fetch_sub(1, Ordering::Relaxed);
+            if st.have <= self.pos && !st.done && st.err.is_none() {
                 return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "stalled"));
             }
         }
@@ -476,7 +404,7 @@ impl Seek for GrowingFile {
     }
 }
 
-/// Block until the track is fully cached; returns its file and extension.
+/// blocks until fully cached
 pub fn wait_done(t: &Arc<Track>) -> Result<(PathBuf, String), String> {
     let mut st = t.st.lock().unwrap();
     let deadline = Instant::now() + Duration::from_secs(600);
@@ -492,7 +420,7 @@ pub fn wait_done(t: &Arc<Track>) -> Result<(PathBuf, String), String> {
     Ok((t.path.lock().unwrap().clone(), st.ext.clone()))
 }
 
-// ---- resolved stream URLs, kept for 3 hours and fetched ahead of time ----
+// resolved URLs, kept 3 hours
 
 static RESOLVED: Mutex<Option<HashMap<String, (ytdlp::Resolved, Instant)>>> = Mutex::new(None);
 static INFLIGHT: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
@@ -502,7 +430,7 @@ fn cache_get(vid: &str) -> Option<ytdlp::Resolved> {
     g.as_ref()?.get(vid).filter(|(_, at)| at.elapsed() < Duration::from_secs(3 * 3600)).map(|(r, _)| r.clone())
 }
 
-/// Resolve once per track; concurrent callers wait for the first one.
+/// concurrent callers wait for the first
 fn resolve_cached(vid: &str) -> Result<ytdlp::Resolved, String> {
     loop {
         if let Some(r) = cache_get(vid) {
@@ -526,7 +454,6 @@ fn resolve_cached(vid: &str) -> Result<ytdlp::Resolved, String> {
     }
 }
 
-/// Look up a track's stream in the background so playing it later starts at once.
 pub fn prefetch(vid: &str) {
     if !safe_id(vid) || cached(vid).is_some() || cache_get(vid).is_some() {
         return;
@@ -535,4 +462,28 @@ pub fn prefetch(vid: &str) {
     std::thread::spawn(move || {
         let _ = resolve_cached(&v);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_complete_songs_count_and_a_trimmed_one_is_refetched() {
+        let d = audio_dir();
+        fs::write(d.join("whole000001.m4a"), b"x").unwrap();
+        fs::write(d.join("whole000001.m4a.ok"), b"1").unwrap();
+        fs::write(d.join("partial0001.m4a"), b"x").unwrap();
+        assert_eq!(cached_ids(), vec!["whole000001".to_string()]);
+
+        let t = prepare("whole000001").unwrap();
+        assert!(in_use(&d.join("whole000001.m4a")));
+        assert_eq!(clear_cache(), 1, "only the partial file may go while the song is held");
+        drop(t);
+        clear_cache();
+        assert!(cached("whole000001").is_none());
+        let stale = tracks().lock().unwrap().get("whole000001").cloned().unwrap();
+        assert!(stale.st.lock().unwrap().done && !stale.path.lock().unwrap().is_file());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

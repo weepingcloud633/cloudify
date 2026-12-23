@@ -1,4 +1,4 @@
-// a GUI app: no console window when it is opened
+// no console window
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
@@ -16,6 +16,7 @@ mod mixes;
 mod library;
 mod local;
 mod palette;
+mod plugins;
 mod paths;
 mod profiles;
 mod spectrum;
@@ -24,8 +25,10 @@ mod stream;
 mod smtc;
 mod startup;
 mod stats;
+mod taskbar;
 mod tray;
 mod update;
+mod vault;
 mod ytdlp;
 mod ytm;
 mod ytm_more;
@@ -41,16 +44,11 @@ fn selftest() {
         println!("  {} | {} | {} | {}s", t["id"], t["title"], t["artist"], t["dur"]);
     }
     let id = a[0]["id"].as_str().unwrap().to_string();
-    let port = stream::serve();
-    stream::prepare(&id).expect("prepare");
+    let track = stream::prepare(&id).expect("prepare");
     println!("prepared in {:?}", t0.elapsed());
-    let resp = ureq::get(&format!("http://127.0.0.1:{port}/s/{id}"))
-        .set("Range", "bytes=0-65535")
-        .call()
-        .expect("serve");
-    let mut buf = Vec::new();
-    std::io::Read::read_to_end(&mut resp.into_reader(), &mut buf).unwrap();
-    println!("served {} bytes, header {:02x?}", buf.len(), &buf[4..12.min(buf.len())]);
+    let mut buf = vec![0u8; 4096];
+    let n = std::io::Read::read(&mut stream::GrowingFile::open(&track).expect("open"), &mut buf).expect("read");
+    println!("read {n} bytes, header {:02x?}", &buf[..n.min(12)]);
 }
 
 extern "C" {
@@ -58,7 +56,7 @@ extern "C" {
 }
 
 fn set_qt_env(name: &str, value: &str) {
-    // a variable the user already set wins
+    // the user's own value wins
     if std::env::var_os(name).is_some() {
         return;
     }
@@ -68,9 +66,9 @@ fn set_qt_env(name: &str, value: &str) {
     }
 }
 
-/// True when this is the only Cloudify. A second one asks the first to show its window and quits.
+/// A second launch wakes the first and quits.
 fn first_instance() -> bool {
-    // test runs (their own data folder, or the test flags) never collide with the real app
+    // test runs never collide with the real app
     let testing = std::env::var_os("CLOUDIFY_DATA").is_some() || std::env::args().any(|a| a == "--autotest" || a == "--play" || a == "--fstest");
     if testing {
         return true;
@@ -79,7 +77,7 @@ fn first_instance() -> bool {
     use windows_sys::Win32::System::Threading::CreateMutexW;
     let name: Vec<u16> = "Local\\Cloudify.SingleInstance".encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
-        // the handle stays open for as long as the app runs
+        // held until exit
         let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if !h.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
             tray::ask_to_show();
@@ -90,6 +88,10 @@ fn first_instance() -> bool {
 }
 
 fn main() {
+    // never load a DLL from whatever folder the app was started in
+    unsafe {
+        windows_sys::Win32::System::LibraryLoader::SetDllDirectoryW([0u16].as_ptr());
+    }
     if std::env::args().any(|a| a == "--selftest") {
         selftest();
         return;
@@ -97,14 +99,12 @@ fn main() {
     if !first_instance() {
         return;
     }
-    // Qt reads its settings through the C runtime's environment, which std::env::set_var does
-    // not touch on Windows, so set them with _putenv_s.
-    // basic render loop: draws on the UI thread with no thread hand-offs, about half the CPU of the
-    // default threaded loop for this app; Basic is the lightest Quick Controls style.
-    // threaded loop (Qt's default): drawing waits for the screen refresh on its own thread, so
-    // mouse and hover handling on the UI thread never block on it
+    // Qt reads the C runtime's environment, which std::env::set_var
+    // does not touch on Windows
+    // basic loop: about half the CPU
+    // threaded loop: drawing never blocks the mouse
     set_qt_env("QT_QUICK_CONTROLS_STYLE", "Basic");
-    // a graphics API other than the default can fix pointer stutter on some drivers (Settings, restart needed)
+    // another API can fix pointer stutter on some drivers
     match settings::get()["graphics"].as_str() {
         Some("d3d12") => set_qt_env("QSG_RHI_BACKEND", "d3d12"),
         Some("opengl") => set_qt_env("QSG_RHI_BACKEND", "opengl"),
@@ -118,7 +118,21 @@ fn main() {
     if let Some(app) = app.as_mut() {
         app.exec();
     }
-    // leave at once: nothing is left to save, and no thread may keep a hidden copy alive
+    // no thread may keep a hidden copy alive
     tray::remove();
     std::process::exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    /// a plain Text reads titles as HTML, which can load pictures from anywhere
+    #[test]
+    fn every_text_is_plain() {
+        for f in std::fs::read_dir("qml").unwrap().flatten().filter(|f| f.file_name() != "Txt.qml") {
+            for line in std::fs::read_to_string(f.path()).unwrap().lines() {
+                let bad = line.match_indices("Text {").any(|(i, _)| !line[..i].ends_with(|c: char| c.is_alphanumeric() || c == '.'));
+                assert!(!bad, "use Txt in {:?}: {line}", f.file_name());
+            }
+        }
+    }
 }

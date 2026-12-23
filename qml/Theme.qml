@@ -1,13 +1,12 @@
 ﻿pragma Singleton
 import QtQuick
 
-// Tonal dark palette derived from one seed colour (the playing album art).
-// Roles follow Material 3 names, as in Swiftify's Theme.
+// Tonal palette from one seed colour, with Material 3 role names as in Swiftify.
 QtObject {
     id: t
 
     property color seed: "#b8a4f0"
-    property var swatches: []              // up to five colours from the cover, for the immersive backdrop
+    property var swatches: [] // from the cover
     Behavior on seed { ColorAnimation { duration: 450; easing.type: Easing.BezierSpline; easing.bezierCurve: t.curve } }
 
     readonly property bool neutralSeed: seed.hslSaturation < 0.1
@@ -44,13 +43,14 @@ QtObject {
     readonly property color fgSecondaryContainer: pal ? c(6) : pick(tone(0.20, 0.90), tone(0.3, 0.15))
     readonly property color error: pal ? c(12) : "#ffb4ab"
 
-    // shape and motion tokens
+    readonly property int radiusPanel: 8
+    property int cardRadius: 8 // set by the layout
     readonly property int radiusSmall: 12
     readonly property int radiusNormal: 18
     readonly property int radiusLarge: 28
-    readonly property int quick: 140     // press / hover feedback
-    readonly property int normal: 220    // panels, fades
-    // bundled fonts: Google Sans Flex (UI text, OFL) and Material Icons Round (icons, Apache-2.0)
+    readonly property int quick: 140 // press, hover
+    readonly property int normal: 220 // panels, fades
+    // Google Sans Flex (OFL), Material Icons Round (Apache-2.0)
     readonly property FontLoader _text: FontLoader { source: "qrc:/fonts/GoogleSansFlex-Regular.ttf" }
     readonly property FontLoader _textMedium: FontLoader { source: "qrc:/fonts/GoogleSansFlex-Medium.ttf" }
     readonly property FontLoader _textSemi: FontLoader { source: "qrc:/fonts/GoogleSansFlex-SemiBold.ttf" }
@@ -58,9 +58,8 @@ QtObject {
     readonly property FontLoader _icons: FontLoader { source: "qrc:/fonts/MaterialIconsRound.otf" }
     readonly property string iconFont: _icons.status === FontLoader.Ready ? _icons.name : "Material Icons Round"
     property bool reduceMotion: false
-    property bool windowActive: true        // false while the window is minimized
+    property bool windowActive: true // false while minimized
     readonly property bool motion: !reduceMotion && windowActive
-    // strong ease-out: quick to react, long soft landing
     readonly property var curve: [0.23, 1, 0.32, 1, 1, 1]
     readonly property var curveInOut: [0.77, 0, 0.175, 1, 1, 1]
     readonly property string settingsIcon: "settings"

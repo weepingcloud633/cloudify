@@ -1,4 +1,3 @@
-//! "Open Cloudify when I sign in": one value under the per-user Run key (no administrator needed).
 use windows_sys::Win32::System::Registry::{RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ};
 
 const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -20,7 +19,6 @@ pub fn enabled() -> bool {
     }
 }
 
-/// Start with Windows (minimised to the tray) or stop doing so.
 pub fn set(on: bool) -> bool {
     unsafe {
         let mut k: HKEY = std::ptr::null_mut();
@@ -33,7 +31,7 @@ pub fn set(on: bool) -> bool {
             RegSetValueExW(k, wide(NAME).as_ptr(), 0, REG_SZ, v.as_ptr() as *const u8, (v.len() * 2) as u32) == 0
         } else {
             let r = RegDeleteValueW(k, wide(NAME).as_ptr());
-            r == 0 || r == 2 // 2 = it was not there
+            r == 0 || r == 2 // 2 = was not there
         };
         RegCloseKey(k);
         ok

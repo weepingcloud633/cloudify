@@ -28,8 +28,8 @@ Item {
         id: row
         anchors.centerIn: parent
         spacing: 8
-        Text { visible: r.icon !== ""; text: r.icon; color: r.fg; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 16; anchors.verticalCenter: parent.verticalCenter }
-        Text { text: r.text; color: r.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
+        Txt { visible: r.icon !== ""; text: r.icon; color: r.fg; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 16; anchors.verticalCenter: parent.verticalCenter }
+        Txt { text: r.text; color: r.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter }
     }
     MouseArea { id: ma; anchors.fill: parent; hoverEnabled: true; enabled: r.enabled; cursorShape: Qt.PointingHandCursor; onClicked: r.clicked() }
 }

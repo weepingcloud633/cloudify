@@ -1,16 +1,10 @@
-//! Self-update from GitHub Releases.
-//!
-//! The app asks GitHub for the latest release of `REPO`. A release carries the installer
-//! (`Cloudify-Setup-<version>.exe`) and its SHA-256, either as GitHub's own asset digest or as a
-//! `<installer>.sha256` file. The download is only run when its hash matches, and only when it comes
-//! from this repository's own release downloads.
+//! Runs an installer only if its SHA-256 matches and it comes from this repository's releases.
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-/// GitHub `owner/repo` that publishes the releases. Change this to the repository you publish to.
 pub const REPO: &str = "weepingcloud633/cloudify";
 
 static FOUND: Mutex<Option<Found>> = Mutex::new(None);
@@ -25,7 +19,7 @@ pub fn current() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-/// `1.2.3` or `v1.2.3` -> [1, 2, 3]
+/// `v1.2.3` -> [1, 2, 3]
 fn parse(v: &str) -> Vec<u64> {
     v.trim().trim_start_matches(['v', 'V']).split('.').map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect()
 }
@@ -49,7 +43,7 @@ fn allowed(url: &str) -> bool {
     url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
 }
 
-/// Ask GitHub for the latest release. `{ok, current, available, latest, notes, page, installable}`
+/// `{ok, current, available, latest, notes, page, installable}`
 pub fn check() -> Value {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let rel: Value = match get(&url).and_then(|r| r.into_json().map_err(|e| e.to_string())) {
@@ -58,7 +52,7 @@ pub fn check() -> Value {
         Err(e) => return json!({"ok": false, "current": current(), "error": format!("Could not reach GitHub: {e}")}),
     };
     let tag = rel["tag_name"].as_str().unwrap_or("").to_string();
-    let page = rel["html_url"].as_str().unwrap_or("").to_string();
+    let page = rel["html_url"].as_str().filter(|u| u.starts_with(&format!("https://github.com/{REPO}/"))).unwrap_or("").to_string();
     if tag.is_empty() {
         return json!({"ok": true, "current": current(), "available": false});
     }
@@ -97,13 +91,13 @@ fn dir() -> PathBuf {
     d
 }
 
-/// Download the found installer, checking its hash. Returns the path.
 pub fn download(progress: impl Fn(u64, u64)) -> Result<PathBuf, String> {
     let f = FOUND.lock().unwrap().clone().ok_or("No update to install")?;
     if !allowed(&f.url) {
         return Err("The update is not from the expected repository".into());
     }
-    let resp = get(&f.url)?;
+    // no overall limit: slow lines need longer
+    let resp = ureq::get(&f.url).set("User-Agent", "Cloudify-updater").call().map_err(|e| e.to_string())?;
     let total: u64 = resp.header("Content-Length").and_then(|s| s.parse().ok()).unwrap_or(0);
     let path = dir().join("Cloudify-Setup.exe");
     let mut out = std::fs::File::create(&path).map_err(|e| e.to_string())?;
@@ -128,10 +122,9 @@ pub fn download(progress: impl Fn(u64, u64)) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// Start the installer (it closes this app, installs and starts it again).
 pub fn launch(path: &std::path::Path) -> bool {
     use std::os::windows::process::CommandExt;
-    // DETACHED_PROCESS: the installer outlives this app, which it closes
+    // DETACHED_PROCESS: it outlives this app
     std::process::Command::new(path).args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS"]).creation_flags(0x0000_0008).spawn().is_ok()
 }
 

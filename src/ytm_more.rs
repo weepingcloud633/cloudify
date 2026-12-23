@@ -1,4 +1,3 @@
-//! Albums, artists and album pages from YouTube Music, plus the combined search.
 use serde_json::{json, Value};
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
@@ -9,6 +8,7 @@ fn post(path: &str, body: Value) -> Result<Value, String> {
     ureq::post(&format!("https://music.youtube.com/youtubei/v1/{path}?prettyPrint=false"))
         .set("User-Agent", UA)
         .set("Origin", "https://music.youtube.com")
+        .timeout(std::time::Duration::from_secs(20))
         .send_json(body)
         .map_err(|e| e.to_string())?
         .into_json()
@@ -42,7 +42,7 @@ fn collect_browse(v: &Value, out: &mut Vec<Value>) {
                 let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str();
                 let cols = r["flexColumns"].as_array();
                 if let (Some(id), Some(cols)) = (id, cols) {
-                    let title = runs_text(&cols[0]);
+                    let title = cols.first().map(runs_text).unwrap_or_default();
                     let sub = cols.get(1).map(runs_text).unwrap_or_default();
                     out.push(json!({"browseId": id, "title": title, "sub": sub, "thumb": thumb(r)}));
                 }
@@ -62,7 +62,6 @@ fn search_kind(q: &str, params: &str) -> Vec<Value> {
     items
 }
 
-/// Songs, albums and artists for one query, fetched in parallel.
 pub fn search_all(q: &str) -> Value {
     let (a, b) = (q.to_string(), q.to_string());
     let albums = std::thread::spawn(move || search_kind(&a, ALBUMS));
@@ -79,7 +78,6 @@ fn dur_secs(s: &str) -> u64 {
     s.split(':').try_fold(0u64, |t, p| p.trim().parse::<u64>().ok().map(|n| t * 60 + n)).unwrap_or(0)
 }
 
-/// The tracks of an album page. `album`, `artist` and `thumb` come from the search result.
 pub fn album_tracks(browse_id: &str, album: &str, artist: &str, thumb: &str) -> Result<Value, String> {
     let resp = post("browse", json!({"context": ctx(), "browseId": browse_id}))?;
     let mut rows = Vec::new();
@@ -112,13 +110,12 @@ pub fn album_tracks(browse_id: &str, album: &str, artist: &str, thumb: &str) -> 
     Ok(Value::Array(tracks))
 }
 
-/// The first artist YouTube Music finds for a name: (browse id, name, picture).
+/// (browse id, name, picture)
 pub fn find_artist(name: &str) -> Option<(String, String, String)> {
     let first = search_kind(name, ARTISTS).into_iter().next()?;
     Some((first["browseId"].as_str()?.to_string(), first["title"].as_str().unwrap_or(name).to_string(), first["thumb"].as_str().unwrap_or("").to_string()))
 }
 
-/// An artist page: name, picture, top songs and albums.
 pub fn artist_page(browse_id: &str, name: &str, thumb_url: &str) -> Result<Value, String> {
     let resp = post("browse", json!({"context": ctx(), "browseId": browse_id}))?;
     let h = &resp["header"];
@@ -158,7 +155,6 @@ pub fn artist_page(browse_id: &str, name: &str, thumb_url: &str) -> Result<Value
     Ok(json!({"name": title, "desc": desc, "thumb": pic, "songs": songs, "albums": albums}))
 }
 
-/// Search suggestions for what is being typed.
 pub fn suggest(q: &str) -> Vec<String> {
     let Ok(resp) = post("music/get_search_suggestions", json!({"context": ctx(), "input": q})) else { return vec![] };
     let mut out = Vec::new();
@@ -179,7 +175,7 @@ pub fn suggest(q: &str) -> Vec<String> {
     out
 }
 
-// ---- Spotify (optional, with your own developer keys) ----
+// Spotify, with the user's own keys
 
 fn spotify_token(id: &str, secret: &str) -> Result<String, String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
@@ -193,7 +189,7 @@ fn spotify_token(id: &str, secret: &str) -> Result<String, String> {
     r["access_token"].as_str().map(String::from).ok_or_else(|| "Spotify sent no token".into())
 }
 
-/// Spotify catalogue search. Songs come back without a YouTube id; the app matches one when played.
+/// no YouTube id: matched when played
 pub fn spotify_search(q: &str, id: &str, secret: &str) -> Result<Value, String> {
     let token = spotify_token(id, secret)?;
     let r: Value = ureq::get("https://api.spotify.com/v1/search")
@@ -225,8 +221,6 @@ pub fn spotify_search(q: &str, id: &str, secret: &str) -> Result<Value, String> 
     Ok(Value::Array(items))
 }
 
-// ---- Spotify links ----
-
 pub struct Link {
     pub kind: String,
     pub id: String,
@@ -255,8 +249,7 @@ fn names(artists: &Value) -> String {
     artists.as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default()
 }
 
-/// Read a public Spotify playlist, album or track: through the API when keys are set,
-/// otherwise from the public embed page (first 100 songs).
+/// the API with keys, else the public embed page (first 100 songs)
 pub fn spotify_link(url: &str, id: &str, secret: &str) -> Result<(String, Vec<crate::library::Wanted>), String> {
     let link = parse_spotify_link(url).ok_or("That is not a Spotify playlist, album or song link")?;
     if !id.is_empty() && !secret.is_empty() {
@@ -296,7 +289,6 @@ pub fn spotify_link(url: &str, id: &str, secret: &str) -> Result<(String, Vec<cr
         }
         return Ok((name, songs));
     }
-    // no keys: the embed page that Spotify publishes for websites
     let html = ureq::get(&format!("https://open.spotify.com/embed/{}/{}", link.kind, link.id))
         .set("User-Agent", UA)
         .call()
@@ -318,7 +310,7 @@ pub fn spotify_link(url: &str, id: &str, secret: &str) -> Result<(String, Vec<cr
     Ok((name, songs))
 }
 
-// ---- Exportify: pick up the CSV the user exports into Downloads ----
+// Exportify
 
 use std::sync::Mutex;
 static WATCH: Mutex<Option<(std::time::SystemTime, std::collections::HashSet<String>)>> = Mutex::new(None);
@@ -327,7 +319,7 @@ pub fn watch_start() {
     *WATCH.lock().unwrap() = Some((std::time::SystemTime::now(), Default::default()));
 }
 
-/// New Spotify CSV exports in the Downloads folder since `watch_start`, each reported once.
+/// each export is reported once
 pub fn watch_poll() -> Value {
     let mut g = WATCH.lock().unwrap();
     let Some((since, seen)) = g.as_mut() else { return json!([]) };
