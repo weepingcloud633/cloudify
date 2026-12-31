@@ -93,6 +93,6 @@ Item {
                 }
             }
         }
-        IconButton { visible: r.width > 760; icon: Theme.expand; tip: Tr.t("Full screen"); onClicked: r.expand() }
+        IconButton { visible: r.width > 760; icon: "fullscreen"; tip: Tr.t("Full screen") + " (F11)"; onClicked: r.app.toggleFull() }
     }
 }

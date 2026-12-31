@@ -14,6 +14,7 @@ const TASKBAR_LIST: GUID = GUID { data1: 0x56FDF344, data2: 0xFD6D, data3: 0x11D
 const TASKBAR_LIST3: GUID = GUID { data1: 0xEA1AFB91, data2: 0x9E28, data3: 0x4B86, data4: [0x90, 0xE9, 0x9E, 0x9F, 0x8A, 0x5E, 0xEF, 0xAF] };
 // places in ITaskbarList3's method table
 const HR_INIT: usize = 3;
+const MARK_FULL: usize = 8;
 const ADD_BUTTONS: usize = 15;
 const UPDATE_BUTTONS: usize = 16;
 const ICON_TIP_FLAGS: u32 = 2 | 4 | 8;
@@ -22,6 +23,7 @@ const CLICKED: usize = 0x1800;
 const ACTIONS: [&str; 3] = ["prev", "playpause", "next"];
 
 type Init = unsafe extern "system" fn(*mut c_void) -> i32;
+type MarkFull = unsafe extern "system" fn(*mut c_void, HWND, i32) -> i32;
 type SetButtons = unsafe extern "system" fn(*mut c_void, HWND, u32, *const Button) -> i32;
 
 #[repr(C)]
@@ -55,6 +57,15 @@ fn wide(s: &str) -> Vec<u16> {
 unsafe fn method<T: Copy>(object: *mut c_void, index: usize) -> T {
     let table = *(object as *const *const *const c_void);
     std::mem::transmute_copy(&*table.add(index))
+}
+
+/// tells Windows to keep the taskbar behind this window
+pub fn mark_full(on: bool) {
+    BAR.with_borrow(|b| {
+        if let Some(b) = b {
+            unsafe { method::<MarkFull>(b.list, MARK_FULL)(b.list, b.hwnd, on as i32) };
+        }
+    });
 }
 
 fn light_taskbar() -> bool {

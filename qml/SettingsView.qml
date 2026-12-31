@@ -125,27 +125,47 @@ Item {
 
     Component.onCompleted: refreshCache()
 
-    Column {
-        id: side
-        x: 16; y: 24; width: 232; spacing: 2
-        Txt { x: 12; height: 52; text: Tr.t("Settings"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 28; font.weight: Font.Bold }
-        Repeater {
-            model: r.sections
-            delegate: Item {
-                id: it
-                required property var modelData
-                readonly property bool on: r.section === modelData.k
-                width: side.width; height: 40
+    Flickable {
+        x: 16; width: 232; height: parent.height
+        contentHeight: side.height + 32 + r.app.bottomPad
+        interactive: contentHeight > height
+        clip: true; boundsBehavior: Flickable.StopAtBounds
+        Column {
+            id: side
+            y: 24; width: 232; spacing: 2
+            Item {
+                width: parent.width; height: 40
                 activeFocusOnTab: true
-                Keys.onReturnPressed: r.section = modelData.k
-                Keys.onSpacePressed: r.section = modelData.k
-                Accessible.role: Accessible.PageTab
-                Accessible.name: modelData.t
-                Accessible.onPressAction: r.section = modelData.k
-                Rectangle { anchors.fill: parent; radius: 8; color: Theme.fg; opacity: it.on ? 0.12 : (sm.containsMouse || it.activeFocus ? 0.06 : 0); Behavior on opacity { NumberAnimation { duration: Theme.quick } } }
-                Txt { x: 12; width: 20; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignHCenter; text: it.modelData.i; color: it.on ? Theme.primary : Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
-                Txt { x: 44; width: parent.width - 56; anchors.verticalCenter: parent.verticalCenter; text: it.modelData.t; elide: Text.ElideRight; color: it.on ? Theme.fg : Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: it.on ? Font.DemiBold : Font.Medium }
-                MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.section = it.modelData.k }
+                Keys.onReturnPressed: r.app.leaveSettings()
+                Keys.onSpacePressed: r.app.leaveSettings()
+                Accessible.role: Accessible.Button
+                Accessible.name: Tr.t("Back")
+                Accessible.onPressAction: r.app.leaveSettings()
+                Rectangle { anchors.fill: parent; radius: 8; color: Theme.fg; opacity: backMa.containsMouse || parent.activeFocus ? 0.06 : 0; Behavior on opacity { NumberAnimation { duration: Theme.quick } } }
+                Txt { x: 12; width: 20; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignHCenter; text: "arrow_back"; color: Theme.fg; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
+                Txt { x: 44; anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Back"); color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+                Txt { anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; text: "Esc"; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
+                MouseArea { id: backMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.leaveSettings() }
+            }
+            Txt { x: 12; height: 52; topPadding: 8; text: Tr.t("Settings"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 28; font.weight: Font.Bold }
+            Repeater {
+                model: r.sections
+                delegate: Item {
+                    id: it
+                    required property var modelData
+                    readonly property bool on: r.section === modelData.k
+                    width: side.width; height: 40
+                    activeFocusOnTab: true
+                    Keys.onReturnPressed: r.section = modelData.k
+                    Keys.onSpacePressed: r.section = modelData.k
+                    Accessible.role: Accessible.PageTab
+                    Accessible.name: modelData.t
+                    Accessible.onPressAction: r.section = modelData.k
+                    Rectangle { anchors.fill: parent; radius: 8; color: Theme.fg; opacity: it.on ? 0.12 : (sm.containsMouse || it.activeFocus ? 0.06 : 0); Behavior on opacity { NumberAnimation { duration: Theme.quick } } }
+                    Txt { x: 12; width: 20; anchors.verticalCenter: parent.verticalCenter; horizontalAlignment: Text.AlignHCenter; text: it.modelData.i; color: it.on ? Theme.primary : Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
+                    Txt { x: 44; width: parent.width - 56; anchors.verticalCenter: parent.verticalCenter; text: it.modelData.t; elide: Text.ElideRight; color: it.on ? Theme.fg : Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: it.on ? Font.DemiBold : Font.Medium }
+                    MouseArea { id: sm; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.section = it.modelData.k }
+                }
             }
         }
     }

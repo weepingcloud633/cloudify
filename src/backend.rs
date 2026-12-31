@@ -85,8 +85,8 @@ pub mod qobject {
         #[cxx_name = "similarReady"]
         fn similar_ready(self: Pin<&mut Backend>, vid: QString, json: QString);
         #[qinvokable]
-        #[cxx_name = "setFullscreen"]
-        fn set_fullscreen(self: &Backend, on: bool) -> bool;
+        #[cxx_name = "fullFrame"]
+        fn full_frame(self: &Backend, on: bool);
         #[qinvokable]
         #[cxx_name = "startPlugins"]
         fn start_plugins(self: Pin<&mut Backend>);
@@ -1051,8 +1051,9 @@ impl qobject::Backend {
         });
     }
 
-    pub fn set_fullscreen(&self, on: bool) -> bool {
-        crate::fullscreen::set(main_hwnd(), on)
+    /// what Qt leaves out when its window goes full screen and back
+    pub fn full_frame(&self, on: bool) {
+        crate::fullscreen::frame(main_hwnd(), on)
     }
 
     pub fn start_plugins(self: Pin<&mut Self>) {

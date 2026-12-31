@@ -205,7 +205,7 @@ ApplicationWindow {
     }
     function mo(ms) { return Theme.motion ? ms : 0 }
     onImmersiveChanged: {
-        if (!immersive && nativeFull) setFull(false)
+        if (!immersive) { fullOnly = false; setFull(false) }
         if (immersive) revealShape = revealShapes[Math.floor(Math.random() * revealShapes.length)]
         tidyT.restart()
         if (immersive) seeT.restart(); else { seeT.stop(); backend.visualize(""); bands = [] }
@@ -268,6 +268,8 @@ ApplicationWindow {
     onVisibilityChanged: (v) => {
         Theme.windowActive = v !== Window.Minimized && v !== Window.Hidden
         if (!Theme.windowActive) { gc(); backend.trimMemory() }
+        // however full screen ended
+        if (framed && (v === Window.Windowed || v === Window.Maximized)) { framed = false; backend.fullFrame(false) }
         // the window came back, for example from the taskbar
         if (v === Window.Windowed || v === Window.Maximized) { wasMax = v === Window.Maximized; if (mini) closeMini(); moved() }
     }
@@ -304,7 +306,8 @@ ApplicationWindow {
         }
         var hid = hiddenIn(from), first = tracks[i]
         tracks = tracks.filter(function(t) { return t === first || !hid[t.id] }); i = tracks.indexOf(first)
-        if (cur) keepPast([cur])
+        if (cur && cur.id !== first.id) keepPast()
+        ahead = []; backing = false; listNo++
         context = from || ""
         order = tracks
         if (shuffle) { queue = [tracks[i]].concat(shuffled(tracks.filter(function(x, k) { return k !== i }))); qi = 0 }
@@ -322,10 +325,40 @@ ApplicationWindow {
         if (ok.length === 0) { if (tracks.length) note = settings.offline === true ? Tr.t("Offline: this song is not downloaded") : Tr.t("Every song here is hidden"); return }
         playList(ok, shuffle ? Math.floor(Math.random() * ok.length) : 0, from)
     }
-    function jumpTo(i) { if (i >= 0 && i < queue.length) { qi = i; startCurrent() } }
-    // songs played before this queue, newest last
-    property var past: []
-    function keepPast(l) { past = past.concat(l).slice(-50) }
+    // `broken`: the current song did not play, so Previous does not lead to it
+    function jumpTo(i, broken) {
+        if (i < 0 || i >= queue.length) return
+        if (i !== qi) { if (!broken) keepPast(); forwardTo(queue[i]) }
+        backing = false; qi = i; startCurrent()
+    }
+    // Previous and Next retrace what was really played, across lists, like a browser's back and forward.
+    // {s: song, q: queue, o: order, i: place, c: context, n: number of the list}
+    property var past: []  // newest last
+    property var ahead: [] // left by going back
+    property int listNo: 0
+    property bool backing: false // the last move was backwards
+    function spot() { return {s: cur, q: queue, o: order, i: qi, c: context, n: listNo} }
+    function keepPast() { if (cur) past = past.concat([spot()]).slice(-50) }
+    function forwardTo(t) { ahead = ahead.length && ahead[ahead.length - 1].s.id === t.id ? ahead.slice(0, -1) : [] }
+    function visit(e) {
+        var k = e.i
+        if (e.n === listNo) {
+            // the same list, perhaps edited or mixed since
+            if (!queue[k] || queue[k].id !== e.s.id) k = queue.findIndex(function(x) { return x.id === e.s.id })
+            if (k < 0) { var q = queue.slice(); q.splice(qi, 0, e.s); queue = q; k = qi }
+        } else { queue = e.q; order = e.o; context = e.c; listNo = e.n }
+        qi = k; startCurrent()
+    }
+    function lastOf(l) { while (l.length) { var e = l.pop(); if (e.s.id !== cur.id && canPlay(e.s)) return e } return null }
+    // `broken`: as in jumpTo
+    function stepBack(broken) {
+        var l = past.slice(), e = lastOf(l), here = spot()
+        past = l; backing = true
+        if (!e) for (var k = qi - 1; k >= 0 && !e; k--) if (canPlay(queue[k])) e = {s: queue[k], i: k, n: listNo}
+        if (!e) { if (!broken) seek(0); return }
+        if (!broken) ahead = ahead.concat([here])
+        visit(e)
+    }
     // shuffle: the queue itself is mixed
     property var order: [] // before mixing
     function shuffled(a) {
@@ -352,7 +385,7 @@ ApplicationWindow {
     onShuffleChanged: {
         if (!cur) return
         if (shuffle) {
-            keepPast(queue.slice(0, qi)); order = queue
+            order = queue
             queue = [cur].concat(shuffled(queue.filter(function(x, k) { return k !== qi }))); qi = 0
             return
         }
@@ -369,23 +402,24 @@ ApplicationWindow {
     // queue
     function playNext(t) {
         if (!cur) { playList([t], 0); return }
-        var q = queue.slice(); q.splice(qi + 1, 0, t); queue = q; note = Tr.t("Playing next")
+        var q = queue.slice(); q.splice(qi + 1, 0, t); queue = q; ahead = []; note = Tr.t("Playing next")
     }
     function enqueue(t) {
         if (!cur) { playList([t], 0); return }
-        queue = queue.concat([t]); note = Tr.t("Added to queue")
+        queue = queue.concat([t]); ahead = []; note = Tr.t("Added to queue")
     }
     function enqueueAll(l) {
         l = l.filter(canPlay)
         if (!cur) { playAll(l); return }
-        queue = queue.concat(l); note = Tr.t("Added to queue")
+        queue = queue.concat(l); ahead = []; note = Tr.t("Added to queue")
     }
     function removeFromQueue(i) {
         if (i === qi || i < 0 || i >= queue.length) return
+        ahead = []
         var q = queue.slice(); q.splice(i, 1); queue = q
         if (i < qi) qi--
     }
-    function clearUpNext() { if (cur) { queue = queue.slice(0, qi + 1); note = Tr.t("Queue cleared") } }
+    function clearUpNext() { if (cur) { queue = queue.slice(0, qi + 1); ahead = []; note = Tr.t("Queue cleared") } }
     // dislike, exclude, hide
     function flagged(kind, id) { var l = lib[kind] || []; return l.indexOf(id) >= 0 }
     function isDisliked(id) { return flagged("disliked", id) }
@@ -398,7 +432,7 @@ ApplicationWindow {
         var on = !isDisliked(t.id)
         backend.setFlag("disliked", t.id, on); reload()
         // drop upcoming songs that are now unwanted
-        if (on) queue = queue.filter(function(x, i) { return i <= qi || x.id !== t.id })
+        if (on) { queue = queue.filter(function(x, i) { return i <= qi || x.id !== t.id }); ahead = [] }
         note = on ? Tr.t("We won't recommend this song again") : Tr.t("Dislike removed")
     }
     function toggleExclude(t) {
@@ -410,7 +444,7 @@ ApplicationWindow {
         var on = !isHidden(plId, t.id)
         backend.hideInPlaylist(plId, t.id, on); reload()
         if (on && context === "playlist:" + plId) {
-            queue = queue.filter(function(x, i) { return i <= qi || x.id !== t.id })
+            queue = queue.filter(function(x, i) { return i <= qi || x.id !== t.id }); ahead = []
             if (cur && cur.id === t.id) next()
         }
         note = on ? Tr.t("Hidden in this playlist") : Tr.t("Showing again")
@@ -559,7 +593,8 @@ ApplicationWindow {
         // the queue was edited since: find the song again
         if (at < 0) for (var k = 0; k < queue.length; k++) if (queue[k].id === vid) { at = k; break }
         if (at < 0) return
-        qi = at; loading = false; resumeAt = 0
+        if (at !== qi) { keepPast(); forwardTo(queue[at]) }
+        backing = false; qi = at; loading = false; resumeAt = 0
         songChanged(); fetchWords()
         // set after the engine took its next song
         if (sleepAtSongEnd) { audio.pause(); sleepAtSongEnd = false; note = Tr.t("Sleep timer: stopped") }
@@ -587,15 +622,30 @@ ApplicationWindow {
         if (settings.closeToTray === true && !quitting && !autotest && !playOnly) { close.accepted = false; hide() }
     }
     property bool quitting: false
-    property bool nativeFull: false
-    function setFull(on) { if (backend.setFullscreen(on)) nativeFull = on }
-    function toggleFull() { if (!nativeFull && !immersive && cur) immersive = true; setFull(!nativeFull) }
+    readonly property bool nativeFull: visibility === Window.FullScreen
+    property bool framed: false   // the frame is set up for full screen
+    property bool fullOnly: false // full screen opened the immersive player: leaving closes both
+    function setFull(on) {
+        if (on === nativeFull) return
+        if (on) { framed = true; backend.fullFrame(true); showFullScreen() } else if (wasMax) showMaximized(); else showNormal()
+    }
+    function toggleFull() {
+        if (nativeFull) { var both = fullOnly; setFull(false); if (both) immersive = false; return }
+        fullOnly = !immersive && cur !== null
+        if (fullOnly) immersive = true
+        setFull(true)
+    }
+    function leaveSettings() { if (navBack.length > 0) goBack(); else page = "home" }
     function showWindow() { if (wasMax) showMaximized(); else showNormal(); raise(); requestActivate() }
     function quitApp() { quitting = true; logListen(); saveSession(); if (audio) audio.stop(); Qt.quit() }
     function download(tracks) { if (tracks.length) { note = Tr.t("Downloading…"); backend.downloadTracks(JSON.stringify(tracks)) } }
     function toggle() { if (!cur) return; if (!audio) { startCurrent(true); return } playing ? audio.pause() : audio.play() }
     function seek(ms) { if (audio && !loading) audio.seekTo(ms); else resumeAt = ms }
     function next() {
+        if (!cur) return
+        var l = ahead.slice(), e = lastOf(l)
+        if (e) { keepPast(); ahead = l; backing = false; visit(e); return }
+        ahead = []
         var n = pickNext(false)
         if (n >= 0) jumpTo(n)
         else if (repeat > 0) seek(0)
@@ -610,19 +660,14 @@ ApplicationWindow {
     readonly property string endText: timeLeft ? "-" + fmt(Math.max(0, duration - position) / 1000) : fmt(duration / 1000)
     function openKeys() { keysSheet.open() }
     property int fails: 0
-    Timer { id: failT; interval: 1500; onTriggered: if (!win.playing && !win.loading) win.jumpTo(win.pickNext(false)) }
+    Timer { id: failT; interval: 1500; onTriggered: if (!win.playing && !win.loading) { if (win.backing) win.stepBack(true); else win.jumpTo(win.pickNext(false), true) } }
     property real loudness: 0.8 // where unmuting returns to
     function toggleMute() { if (volume > 0.01) { loudness = volume; volume = 0 } else volume = Math.max(0.05, loudness) }
+    property real restartedAt: 0
+    // past three seconds it starts the song over; a second press goes back
     function prev() {
         if (!cur) return
-        if (position > 3000) { seek(0); return }
-        for (var k = qi - 1; k >= 0; k--) if (canPlay(queue[k])) { jumpTo(k); return }
-        var l = past.slice(), t = null
-        while (l.length && !t) { t = l.pop(); if (t.id === cur.id || !canPlay(t)) t = null }
-        past = l
-        if (!t) { seek(0); return }
-        queue = [t].concat(queue); order = [t].concat(order); qi = 0
-        startCurrent()
+        if (position > 3000 && Date.now() - restartedAt > 2500) { restartedAt = Date.now(); seek(0) } else { restartedAt = 0; stepBack(false) }
     }
 
     readonly property var api: backend
@@ -674,7 +719,7 @@ ApplicationWindow {
     }
     function enterProfile(p, pin) {
         if (!backend.selectProfile(p.id, pin)) return false
-        profile = p; reload(); repairSongs(); if (audio) audio.stop(); qi = -1; queue = []; order = []; past = []; context = ""; loading = false; startT.stop(); resumeAt = 0; page = "home"; shownPlaylist = null; gate = false; navBack = []; navFwd = []; navHere = {page: "home", pl: null, artist: null}
+        profile = p; reload(); repairSongs(); if (audio) audio.stop(); qi = -1; queue = []; order = []; past = []; ahead = []; context = ""; loading = false; startT.stop(); resumeAt = 0; page = "home"; shownPlaylist = null; gate = false; navBack = []; navFwd = []; navHere = {page: "home", pl: null, artist: null}
         return true
     }
     function saveProfile(name, color) { profile = JSON.parse(backend.saveProfile(name, color)) }
@@ -745,7 +790,7 @@ ApplicationWindow {
         }
         onPlayReady: vid => { if (cur && cur.id === vid && loading) { fails = 0; eng.active = true; eng.item.load(vid); loading = false; scheduleNext(); if (resumeAt > 0) { eng.item.seekTo(resumeAt); resumeAt = 0 } } }
         // a song that cannot play is passed over, but not a whole queue of them
-        onPlayFailed: (vid, message) => { if (cur && cur.id === vid) { loading = false; note = message; if (++fails < 4 && pickNext(false) > qi) failT.restart() } }
+        onPlayFailed: (vid, message) => { if (cur && cur.id === vid) { loading = false; note = message; if (++fails < 4 && (backing ? past.length > 0 || qi > 0 : pickNext(false) > qi)) failT.restart() } }
         onSearchedAll: (query, json) => { if (query !== searchQuery) return; searching = false; found = JSON.parse(json); var s = found.songs; for (var i = 0; i < Math.min(3, s.length); i++) backend.prefetch(s[i].id) }
         onAlbumReady: json => {
             var r = JSON.parse(json)
@@ -779,14 +824,14 @@ ApplicationWindow {
             var items = r.ok ? r.items.filter(function(t) { return !isDisliked(t.id) }) : []
             if (why === "play") {
                 if (items.length === 0) { note = r.error || Tr.t("No radio for this song"); return }
-                if (cur && cur.id === items[0].id) { keepPast(queue.slice(0, qi)); order = items; qi = 0; queue = items; context = "radio:" + Tr.t("Radio"); if (!playing && !loading) toggle() }
+                if (cur && cur.id === items[0].id) { listNo++; ahead = []; order = items; qi = 0; queue = items; context = "radio:" + Tr.t("Radio"); if (!playing && !loading) toggle() }
                 else playList(items, 0, "radio:" + Tr.t("Radio"))
                 note = Tr.t("Radio")
                 return
             }
             // no song twice, and not this one again under another name
             var seen = {}
-            queue.concat(past.slice(-20)).forEach(function(t) { seen[t.id] = seen[dupKey(t)] = true })
+            queue.concat(past.slice(-20).map(function(e) { return e.s })).forEach(function(t) { seen[t.id] = seen[dupKey(t)] = true })
             items = items.filter(function(t) { var k = dupKey(t); if (seen[t.id] || seen[k]) return false; seen[k] = true; return true })
             if (why === "smart") {
                 if (!smart || !shuffle) return
@@ -1030,7 +1075,7 @@ ApplicationWindow {
     }
     readonly property bool popupOpen: songMenu.opened || sleepMenu.opened || addMenu.opened || playlistEditor.opened || dupPopup.opened || deletePopup.opened || plMenu.opened || importPopup.opened || creditsSheet.opened || keysSheet.opened || pluginMenu.opened || pluginAsk.opened || topBar.menuOpen || (side.item !== null && side.item.menuOpen === true) || (imm.item !== null && imm.item.popupOpen === true)
     readonly property bool typing: win.activeFocusItem !== null && win.activeFocusItem.hasOwnProperty("inputMethodHints")
-    Shortcut { sequence: "Escape"; enabled: (win.immersive || win.nativeFull) && !win.popupOpen; onActivated: { if (win.nativeFull) win.setFull(false); else win.immersive = false } }
+    Shortcut { sequence: "Escape"; enabled: (win.immersive || win.nativeFull || win.page === "settings") && !win.gate && !win.popupOpen; onActivated: { if (win.nativeFull) win.toggleFull(); else if (win.immersive) win.immersive = false; else win.leaveSettings() } }
     Shortcut { sequence: "Ctrl+K"; enabled: !win.gate && !win.popupOpen; onActivated: { if (win.immersive) win.immersive = false; win.focusSearch() } }
     Shortcut { sequence: "Alt+Left"; enabled: !win.gate && !win.popupOpen && !win.immersive; onActivated: win.goBack() }
     Shortcut { sequence: "Alt+Right"; enabled: !win.gate && !win.popupOpen && !win.immersive; onActivated: win.goForward() }
@@ -1565,8 +1610,14 @@ ApplicationWindow {
     readonly property bool autotest: Qt.application.arguments.indexOf("--autotest") >= 0
     // `--play`: play the first hit and keep running
     readonly property bool fsTest: Qt.application.arguments.indexOf("--fstest") >= 0
-    Timer { running: win.fsTest; interval: 9000; onTriggered: { win.immersive = true; win.setFull(true); fsLog.start() } }
-    Timer { id: fsLog; interval: 1200; onTriggered: console.log("FSTEST full=" + win.nativeFull + " x=" + win.x + " y=" + win.y + " w=" + win.width + " h=" + win.height + " screen=" + win.screen.width + "x" + win.screen.height + " dpr=" + win.screen.devicePixelRatio) }
+    // `--fstest [--max]`: full screen and back, from a normal or a maximized window
+    function fsNote(what) { console.log("FSTEST " + what + " full=" + nativeFull + " immersive=" + immersive + " max=" + (visibility === Window.Maximized) + " at=" + x + "," + y + " size=" + width + "x" + height + " screen=" + screen.width + "x" + screen.height) }
+    Timer { running: win.fsTest; interval: 4000; onTriggered: { if (Qt.application.arguments.indexOf("--max") >= 0) win.showMaximized(); fs1.start() } }
+    Timer { id: fs1; interval: 1500; onTriggered: { win.fsNote("before"); win.toggleFull(); fs2.start() } }
+    Timer { id: fs2; interval: 4000; onTriggered: { win.fsNote("in"); win.toggleFull(); fs3.start() } }
+    Timer { id: fs3; interval: 2500; onTriggered: { win.fsNote("out"); win.toggleFull(); fs4.start() } }
+    Timer { id: fs4; interval: 2500; onTriggered: { win.fsNote("again"); win.toggleFull(); win.showNormal(); fs5.start() } }
+    Timer { id: fs5; interval: 1500; onTriggered: { win.fsNote("normal"); win.page = "settings"; Qt.callLater(function() { win.leaveSettings(); console.log("FSTEST settings left=" + (win.page === "home")) }) } }
     readonly property bool playOnly: Qt.application.arguments.indexOf("--play") >= 0
     Timer { running: playOnly; interval: 800; onTriggered: backend.search("daft punk get lucky") }
     Connections {
@@ -1586,7 +1637,15 @@ ApplicationWindow {
         ["f1", function() { testId = cur.id; testLiked = queue.slice(1, 2); playList([cur], 0); next() }], ["f2", function() {}], ["f3", function() {}],
         ["f4", function() { console.log("AUTOTEST next past the end moved=" + (cur.id !== testId) + " queue=" + queue.length + " doubles=" + (queue.length - queue.map(dupKey).filter(function(k, i, l) { return l.indexOf(k) === i }).length)); seek(0); prev() }],
         ["f5", function() { console.log("AUTOTEST previous back=" + (cur.id === testId)); playList(testLiked, 0) }],
-        ["f6", function() { prev(); console.log("AUTOTEST previous across lists=" + (cur.id === testId)); next(); next(); next(); prev() }],
+        ["f6", function() { prev(); console.log("AUTOTEST previous across lists=" + (cur.id === testId))
+            // a song from the middle of another list, one more, then all the way back and forward again
+            next(); var b = cur.id
+            var other = ["t1", "t2", "t3", "t4", "t5"].map(function(k) { return Object.assign({}, cur, {id: k, title: k}) }), seen = []
+            playList(other, 2); next(); prev(); seen.push(cur.id); prev(); seen.push(cur.id); prev(); seen.push(cur.id)
+            next(); seen.push(cur.id); next(); seen.push(cur.id); next(); seen.push(cur.id)
+            console.log("AUTOTEST back and forward=" + (seen.join() === ["t3", b, testId, b, "t3", "t4"].join()) + " " + seen.join())
+            playNext(other[0]); prev(); playNext(other[4]); next(); console.log("AUTOTEST play next after going back=" + (cur.id === "t5"))
+            while (cur.id !== testId && past.length) prev() }],
         ["f7", function() {}], ["f8", function() { console.log("AUTOTEST fast skipping playing=" + playing + " loading=" + loading + " artists=" + artistsOf(cur).map(function(a) { return a.name + ":" + a.id }).join(" ") + " album=" + cur.album) ; goToAlbum(cur) }],
         ["f9", function() {}], ["albumpage", function() { console.log("AUTOTEST album page=" + page + " tracks=" + (shownPlaylist ? shownPlaylist.tracks.length : 0)) }],
         ["home", function() { page = "home" }], ["menu", function() { songMenuFor(cur, {x: win.width - 40, y: win.height - 60}) }], ["credits", function() { songMenu.close(); openCredits(cur) }]]

@@ -15,9 +15,10 @@ Item {
     readonly property real contentH: Math.max(0, height - topBarH - bottomPad)
     readonly property bool compact: contentH < 460
     readonly property real contentSpacing: compact ? 12 : 20
-    readonly property real titleH: compact ? 64 : 72
-    readonly property real titleSize: compact ? 26 : 30
-    readonly property real chrome: compact ? 274 : 318
+    readonly property real grow: Math.max(1, Math.min(1.5, contentH / 1000)) // big screens get a bigger player
+    readonly property real titleH: compact ? 64 : Math.round(72 * grow)
+    readonly property real titleSize: compact ? 26 : Math.round(30 * grow)
+    readonly property real chrome: compact ? 274 : 246 + titleH
 
     property string panel: "" // "" | lyrics | queue | sleep
     property string shownPanel: "" // also the one sliding away
@@ -42,12 +43,12 @@ Item {
     readonly property bool sideBySide: panel !== "" && rowSpace >= 900
     readonly property bool panelOnly: panel !== "" && !sideBySide
     readonly property real panelWidth: sideBySide ? Math.min(540, (rowSpace - gap) / 2) : rowSpace
-    readonly property real nowWidth: sideBySide ? Math.min(500, rowSpace - gap - panelWidth) : Math.min(620, rowSpace)
+    readonly property real nowWidth: sideBySide ? Math.min(500 * grow, rowSpace - gap - panelWidth) : Math.min(620 * grow, rowSpace)
     readonly property real rowWidth: sideBySide ? nowWidth + gap + panelWidth : nowWidth
     readonly property real panelHeight: Math.min(520, contentH)
     readonly property real panelX: sideBySide ? (width - rowWidth) / 2 + nowWidth + gap : (width - panelWidth) / 2
     readonly property real panelSlide: Math.min(140, panelWidth * 0.3)
-    readonly property real artSize: Math.max(0, Math.min(500, width * (sideBySide ? 0.34 : 0.48), height * (sideBySide ? 0.42 : 0.5), contentH - chrome))
+    readonly property real artSize: Math.max(0, Math.min(500 * grow, width * (sideBySide ? 0.34 : 0.48), height * (sideBySide ? 0.42 : 0.5), contentH - chrome))
 
     readonly property bool grey: Theme.neutralSeed
     readonly property color accent: paper ? Qt.hsla(Theme.hue, grey ? 0 : 0.6, 0.34, 1) : grey ? Qt.rgba(0.92, 0.92, 0.92, 1) : Qt.hsla(Theme.hue, 0.72, 0.82, 1)
@@ -146,7 +147,7 @@ Item {
         x: 66; y: 44; opacity: r.chromeA; enabled: r.chromeA > 0.5
         icon: r.app.nativeFull ? "fullscreen_exit" : "fullscreen"
         on: r.app.nativeFull
-        onClicked: r.app.setFull(!r.app.nativeFull)
+        onClicked: r.app.toggleFull()
     }
 
     Item {
@@ -275,7 +276,7 @@ Item {
                 id: details
                 y: art.height + r.contentSpacing
                 width: now.width; spacing: r.contentSpacing
-                Titles { anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(r.metadataWidth + 80, parent.width); align: Text.AlignHCenter; size: r.titleSize; lines: r.compact ? 1 : 2 }
+                Titles { anchors.horizontalCenter: parent.horizontalCenter; width: Math.min((r.metadataWidth + 80) * r.grow, parent.width); align: Text.AlignHCenter; size: r.titleSize; lines: r.compact ? 1 : 2 }
                 Seek { anchors.horizontalCenter: parent.horizontalCenter; width: Math.min(details.width, Math.max(320, r.artSize + 80)) }
                 Buttons { anchors.horizontalCenter: parent.horizontalCenter; big: r.compact ? 52 : 60 }
                 Volume { visible: !r.compact; anchors.horizontalCenter: parent.horizontalCenter; wide: 200 }

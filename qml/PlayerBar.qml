@@ -116,6 +116,6 @@ Item {
             }
         }
         IconButton { visible: r.roomy; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: "picture_in_picture_alt"; tip: Tr.t("Mini player") + " (Ctrl+M)"; onClicked: r.app.openMini() }
-        IconButton { anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: Theme.expand; tip: Tr.t("Full screen"); onClicked: r.expand() }
+        IconButton { anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: "fullscreen"; tip: Tr.t("Full screen") + " (F11)"; onClicked: r.app.toggleFull() }
     }
 }
