@@ -1,4 +1,5 @@
 // no console window
+#![recursion_limit = "256"]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
@@ -55,6 +56,11 @@ extern "C" {
     fn _putenv_s(name: *const std::ffi::c_char, value: *const std::ffi::c_char) -> i32;
 }
 
+/// `--silent`: test runs make no sound and leave the media keys alone
+pub fn silent() -> bool {
+    std::env::args().any(|a| a == "--silent")
+}
+
 fn set_qt_env(name: &str, value: &str) {
     // the user's own value wins
     if std::env::var_os(name).is_some() {
@@ -99,11 +105,11 @@ fn main() {
     if !first_instance() {
         return;
     }
-    // Qt reads the C runtime's environment, which std::env::set_var
-    // does not touch on Windows
-    // basic loop: about half the CPU
-    // threaded loop: drawing never blocks the mouse
+    // Qt reads the C runtime's environment, which std::env::set_var does not touch on Windows
     set_qt_env("QT_QUICK_CONTROLS_STYLE", "Basic");
+    // small shared texture: less memory
+    set_qt_env("QSG_ATLAS_WIDTH", "512");
+    set_qt_env("QSG_ATLAS_HEIGHT", "512");
     // another API can fix pointer stutter on some drivers
     match settings::get()["graphics"].as_str() {
         Some("d3d12") => set_qt_env("QSG_RHI_BACKEND", "d3d12"),

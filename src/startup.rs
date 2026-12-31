@@ -7,15 +7,19 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// on, and the program it starts is still there (its file name changed in 0.20)
 pub fn enabled() -> bool {
     unsafe {
         let mut k: HKEY = std::ptr::null_mut();
         if RegOpenKeyExW(HKEY_CURRENT_USER, wide(KEY).as_ptr(), 0, KEY_READ, &mut k) != 0 {
             return false;
         }
-        let r = RegQueryValueExW(k, wide(NAME).as_ptr(), std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
+        let mut buf = [0u16; 1024];
+        let mut size = (buf.len() * 2) as u32;
+        let r = RegQueryValueExW(k, wide(NAME).as_ptr(), std::ptr::null(), std::ptr::null_mut(), buf.as_mut_ptr() as *mut u8, &mut size);
         RegCloseKey(k);
-        r == 0
+        let line = String::from_utf16_lossy(&buf);
+        r == 0 && line.split('"').nth(1).is_some_and(|exe| std::path::Path::new(exe).exists())
     }
 }
 

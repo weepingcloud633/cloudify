@@ -7,6 +7,7 @@ fn main() {
         "Cover", "PlaylistArt", "StatsView", "LiquidBackdrop", "IconButton", "PillButton", "NavItem", "ProfileGate", "SettingsView", "AudioEngine", "FileDialogs", "TitleBar", "SearchView", "SongRow",
         "PlayButton", "Squiggle", "SearchBox", "SideBar", "HomeClassic", "PlayerPill", "PlayingBars", "MediaCard", "Shelf", "Chip", "LibraryPanel", "NowPanel",
         "Txt", "MiniPlayer", "ReleasesPage", "AddSongs", "PluginsCard",
+        "Sheet", "PopMenu", "MenuRow", "MenuLine", "Artists", "MoreFlow", "Blur", "ImmBackdrop", "CoverRing", "LookPanel", "KeyList", "Bar",
     ]
     .iter()
     .map(|n| QmlFile::from(format!("qml/{n}.qml")))

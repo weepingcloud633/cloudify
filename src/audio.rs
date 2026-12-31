@@ -170,7 +170,8 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
     let mut next: Option<(String, Opened)> = None;
     let mut want_next = String::new();
     let mut fade: Option<Fade> = None;
-    let mut vol = 0.8f32;
+    let silent = crate::silent();
+    let mut vol = if silent { 0.0 } else { 0.8f32 };
     let mut paused = false;
     let mut reported_end = false;
     let mut load_gen = 0u64;
@@ -320,6 +321,7 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
                     f.old.stop();
                 }
                 queued = None;
+                s.events.lock().unwrap().clear(); // a late "advanced" would move the queue twice
                 s.playing.store(false, Ordering::Relaxed);
                 s.position_ms.store(0, Ordering::Relaxed);
             }
@@ -339,7 +341,7 @@ fn run(rx: std::sync::mpsc::Receiver<Cmd>) {
                 }
             }
             Ok(Cmd::Volume(v)) => {
-                vol = v.clamp(0.0, 1.0);
+                vol = if silent { 0.0 } else { v.clamp(0.0, 1.0) };
                 if let (Some(p), None) = (&cur, &fade) {
                     p.sink.set_volume(vol);
                 }

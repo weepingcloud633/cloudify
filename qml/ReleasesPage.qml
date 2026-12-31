@@ -10,7 +10,7 @@ GridView {
     cellWidth: available / columns; cellHeight: cellWidth + 48
     boundsBehavior: Flickable.StopAtBounds
     clip: true
-    ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+    ScrollBar.vertical: Bar { }
     model: app.releases
     header: Item {
         width: r.available; height: note.visible ? 140 : 92

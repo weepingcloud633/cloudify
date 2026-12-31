@@ -69,6 +69,11 @@ pub fn analyse(url: &str) -> Result<Analysis, String> {
         }
     };
     let out = (hex, swatches);
-    CACHE.lock().unwrap().get_or_insert_with(Default::default).insert(url.to_string(), out.clone());
+    let mut g = CACHE.lock().unwrap();
+    let map = g.get_or_insert_with(Default::default);
+    if map.len() >= 64 {
+        map.clear();
+    }
+    map.insert(url.to_string(), out.clone());
     Ok(out)
 }

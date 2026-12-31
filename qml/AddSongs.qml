@@ -9,6 +9,36 @@ Column {
     readonly property var has: { var o = {}; if (pl) pl.tracks.forEach(function(t) { o[t.id] = true }); return o }
     spacing: 8
 
+    // songs like the ones in here
+    Column {
+        visible: r.app.recItems.length > 0
+        width: parent.width; bottomPadding: 24
+        Txt { x: 8; width: parent.width - 16; elide: Text.ElideRight; text: Tr.t("Recommended"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 22; font.weight: Font.Bold }
+        Item {
+            width: parent.width; height: 32
+            Txt { x: 8; anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Based on what is in this playlist"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13 }
+            IconButton { anchors.right: parent.right; anchors.rightMargin: 8; size: 32; iconSize: 20; icon: "refresh"; tip: Tr.t("Other songs"); onClicked: r.app.loadRecs(r.pl) }
+        }
+        Repeater { model: r.app.recItems.filter(function(t) { return !r.has[t.id] }).slice(0, 6); delegate: Found {} }
+    }
+
+    component Found: Item {
+        id: row
+        required property var modelData
+        readonly property bool there: r.has[modelData.id] === true
+        width: parent.width; height: 56
+        Rectangle { anchors.fill: parent; radius: 6; color: Theme.fg; opacity: hh.hovered ? 0.08 : 0; Behavior on opacity { NumberAnimation { duration: Theme.quick } } }
+        HoverHandler { id: hh }
+        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => m.button === Qt.RightButton ? r.app.songMenuFor(row.modelData, mapToItem(null, m.x, m.y)) : r.app.playList([row.modelData], 0) }
+        Cover { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 40; height: 40; radius: 4; source: row.modelData.thumb || "" }
+        Column {
+            anchors.left: parent.left; anchors.leftMargin: 60; anchors.right: addB.left; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 1
+            Txt { width: parent.width; text: row.modelData.title; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.Medium }
+            Artists { width: parent.width; app: r.app; song: row.modelData }
+        }
+        PillButton { id: addB; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; implicitHeight: 34; text: row.there ? Tr.t("Added") : Tr.t("Add"); enabled: !row.there; onClicked: r.app.addFoundTo(r.pl, row.modelData) }
+    }
+
     Txt { x: 8; width: parent.width - 16; wrapMode: Text.Wrap; text: Tr.t("Find songs for this playlist"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 22; font.weight: Font.Bold }
     TextField {
         id: f
@@ -28,21 +58,7 @@ Column {
         width: parent.width
         Repeater {
             model: r.app.addFound
-            delegate: Item {
-                id: row
-                required property var modelData
-                readonly property bool there: r.has[modelData.id] === true
-                width: parent.width; height: 56
-                Rectangle { anchors.fill: parent; radius: 6; color: Theme.fg; opacity: hh.hovered ? 0.08 : 0; Behavior on opacity { NumberAnimation { duration: Theme.quick } } }
-                HoverHandler { id: hh }
-                Cover { x: 8; anchors.verticalCenter: parent.verticalCenter; width: 40; height: 40; radius: 4; source: row.modelData.thumb || "" }
-                Column {
-                    anchors.left: parent.left; anchors.leftMargin: 60; anchors.right: addB.left; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 1
-                    Txt { width: parent.width; text: row.modelData.title; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.Medium }
-                    Txt { width: parent.width; text: row.modelData.artist; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13 }
-                }
-                PillButton { id: addB; anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter; implicitHeight: 34; text: row.there ? Tr.t("Added") : Tr.t("Add"); enabled: !row.there; onClicked: r.app.addFoundTo(r.pl, row.modelData) }
-            }
+            delegate: Found {}
         }
     }
 }

@@ -6,7 +6,7 @@ Rectangle {
     required property var app
     property bool compact: false
     property bool canExpand: true
-    property string filter: "" // "" | playlists | pinned
+    property string filter: "" // "" | playlists | pinned | artists | albums
     property bool byName: false
     property bool finding: false
     readonly property bool menuOpen: addMenu.opened
@@ -15,6 +15,8 @@ Rectangle {
     color: Theme.surface
     clip: true
 
+    readonly property bool hasArtists: (app.lib.saved || []).some(function(s) { return s.browseId.indexOf("UC") === 0 })
+    readonly property bool hasAlbums: (app.lib.saved || []).some(function(s) { return s.browseId.indexOf("UC") !== 0 })
     property var rows: []
     property string rowsKey: ""
     function build() {
@@ -25,13 +27,17 @@ Rectangle {
             out.push({page: "songs", icon: "music_note", name: Tr.t("Songs"), sub: Tr.t("Everything you like or play")})
             out.push({page: "local", icon: "folder_open", name: Tr.t("Local Files"), sub: Tr.t("On this computer")})
         }
-        var pls = app.lib.playlists.slice()
+        var pls = filter === "artists" || filter === "albums" ? [] : app.lib.playlists.slice()
         if (byName) pls.sort(function(a, b) { return a.name.localeCompare(b.name) })
         pls = pls.filter(function(p) { return p.pinned === true }).concat(filter === "pinned" ? [] : pls.filter(function(p) { return p.pinned !== true }))
         for (var i = 0; i < pls.length; i++) out.push({page: "playlist", pl: pls[i], name: pls[i].name, pinned: pls[i].pinned === true, sub: Tr.t("Playlist") + " • " + pls[i].tracks.length + " " + (pls[i].tracks.length === 1 ? Tr.t("song") : Tr.t("songs"))})
+        ;(app.lib.saved || []).forEach(function(s) {
+            var artist = s.browseId.indexOf("UC") === 0
+            if (filter === "" || filter === (artist ? "artists" : "albums")) out.push({page: artist ? "artist" : "playlist", saved: s, name: s.title, sub: artist ? Tr.t("Artist") : Tr.t("Album") + (s.sub ? " • " + s.sub : "")})
+        })
         if (q !== "") out = out.filter(function(x) { return x.name.toLowerCase().indexOf(q) >= 0 })
         // a like re-reads the library: keep the rows unless something shown changed
-        var key = out.map(function(x) { return [x.page, x.name, x.sub, x.pinned, x.pl ? x.pl.id + x.pl.cover + x.pl.tracks.slice(0, 40).map(function(t) { return t.thumb }).join() : ""].join("|") }).join("\n")
+        var key = out.map(function(x) { return [x.page, x.name, x.sub, x.pinned, x.saved ? x.saved.browseId : "", x.pl ? x.pl.id + x.pl.cover + x.pl.tracks.slice(0, 40).map(function(t) { return t.thumb }).join() : ""].join("|") }).join("\n")
         if (key === rowsKey) return
         var y = list.contentY
         rowsKey = key; rows = out
@@ -55,18 +61,13 @@ Rectangle {
             Accessible.role: Accessible.Button
             Accessible.name: Tr.t("Your Library")
         }
-        IconButton { id: addB; visible: !r.compact; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; size: 36; icon: Theme.add; tip: Tr.t("Create or import"); onClicked: addMenu.opened ? addMenu.close() : addMenu.open() }
+        IconButton { id: addB; visible: !r.compact; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; size: 36; icon: Theme.add; tip: Tr.t("Create or import"); onClicked: addMenu.popup(r.app.under(addB)) }
     }
-    Popup {
+    PopMenu {
         id: addMenu
-        x: Math.max(8, r.width - width - 10); y: 50; width: 220; padding: 6
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.quick } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Theme.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusPanel }
-        contentItem: Column {
-            NavItem { width: parent.width; icon: "playlist_add"; text: Tr.t("New Playlist"); onClicked: { addMenu.close(); r.app.openEditor(null) } }
-            NavItem { width: parent.width; icon: Theme.import_; text: Tr.t("Import playlist"); onClicked: { addMenu.close(); r.app.openImport() } }
-        }
+        width: 224
+        MenuRow { icon: "playlist_add"; text: Tr.t("New Playlist"); onClicked: { addMenu.close(); r.app.openEditor(null) } }
+        MenuRow { icon: Theme.import_; text: Tr.t("Import playlist"); onClicked: { addMenu.close(); r.app.openImport() } }
     }
 
     Row {
@@ -74,8 +75,10 @@ Rectangle {
         visible: !r.compact
         x: 14; y: 58; spacing: 8
         Chip { visible: r.filter !== ""; text: "✕"; onClicked: r.filter = "" }
-        Chip { text: Tr.t("Playlists"); on: r.filter === "playlists"; onClicked: r.filter = on ? "" : "playlists" }
-        Chip { text: Tr.t("Pinned"); on: r.filter === "pinned"; onClicked: r.filter = on ? "" : "pinned" }
+        Chip { visible: r.filter === "" || on; text: Tr.t("Playlists"); on: r.filter === "playlists"; onClicked: r.filter = on ? "" : "playlists" }
+        Chip { visible: on || r.filter === "" && r.app.pinnedList.length > 0 && !r.hasArtists; text: Tr.t("Pinned"); on: r.filter === "pinned"; onClicked: r.filter = on ? "" : "pinned" }
+        Chip { visible: on || r.filter === "" && r.hasArtists; text: Tr.t("Artists"); on: r.filter === "artists"; onClicked: r.filter = on ? "" : "artists" }
+        Chip { visible: on || r.filter === "" && r.hasAlbums; text: Tr.t("Albums"); on: r.filter === "albums"; onClicked: r.filter = on ? "" : "albums" }
     }
     Item {
         id: tools
@@ -106,7 +109,7 @@ Rectangle {
         x: r.compact ? 4 : 8; y: r.compact ? 56 : 140; width: parent.width - 2 * x; height: parent.height - y - 6
         clip: true; boundsBehavior: Flickable.StopAtBounds
         model: r.rows
-        ScrollBar.vertical: ScrollBar { visible: !r.compact; contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+        ScrollBar.vertical: Bar { visible: !r.compact; }
         footer: Item {
             width: list.width; height: r.app.lib.playlists.length === 0 && !r.compact ? 120 : 0; visible: height > 0
             Rectangle {
@@ -118,8 +121,8 @@ Rectangle {
         delegate: Item {
             id: it
             required property var modelData
-            readonly property bool here: r.app.page === modelData.page && (!modelData.pl || (r.app.shownPlaylist !== null && r.app.shownPlaylist.id === modelData.pl.id))
-            readonly property bool source: r.app.cur !== null && r.app.context === (modelData.pl ? "playlist:" + modelData.pl.id : modelData.page)
+            readonly property bool here: !modelData.saved && r.app.page === modelData.page && (!modelData.pl || (r.app.shownPlaylist !== null && r.app.shownPlaylist.id === modelData.pl.id))
+            readonly property bool source: r.app.cur !== null && !modelData.saved && r.app.context === (modelData.pl ? "playlist:" + modelData.pl.id : modelData.page)
             width: ListView.view.width; height: 64
             Accessible.role: Accessible.Button
             Accessible.name: modelData.name
@@ -132,8 +135,9 @@ Rectangle {
                 id: art
                 x: 8; anchors.verticalCenter: parent.verticalCenter; width: 48; height: 48
                 Loader { anchors.fill: parent; active: it.modelData.pl !== undefined; sourceComponent: Component { PlaylistArt { radius: 4; pl: it.modelData.pl } } }
+                Loader { anchors.fill: parent; active: it.modelData.saved !== undefined; sourceComponent: Component { Cover { radius: it.modelData.page === "artist" ? 24 : 4; source: it.modelData.saved.thumb || "" } } }
                 Rectangle {
-                    visible: !it.modelData.pl; anchors.fill: parent; radius: 4
+                    visible: !it.modelData.pl && !it.modelData.saved; anchors.fill: parent; radius: 4
                     gradient: Gradient { GradientStop { position: 0; color: it.modelData.page === "liked" ? Theme.primary : Theme.containerHighest } GradientStop { position: 1; color: it.modelData.page === "liked" ? Theme.primaryContainer : Theme.containerHigh } }
                     Txt { anchors.centerIn: parent; text: it.modelData.icon || ""; color: it.modelData.page === "liked" ? Theme.fgPrimary : Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 22 }
                 }
@@ -154,6 +158,7 @@ Rectangle {
                 onClicked: m => {
                     if (m.button === Qt.RightButton) { if (it.modelData.pl) r.app.playlistMenuFor(it.modelData.pl, ma.mapToItem(null, m.x, m.y)) }
                     else if (it.modelData.pl) r.app.openPlaylist(it.modelData.pl)
+                    else if (it.modelData.saved) r.app.openSaved(it.modelData.saved)
                     else r.app.page = it.modelData.page
                 }
             }

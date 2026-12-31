@@ -53,19 +53,16 @@ Item {
             Txt { anchors.centerIn: parent; text: r.host.profile ? r.host.profile.name.charAt(0).toUpperCase() : ""; color: "#141414"; font.family: Theme.headFont; font.pixelSize: 15; font.weight: Font.Bold }
             Cover { anchors.fill: parent; radius: 16; visible: r.host.profile !== null && r.host.profile.avatar !== ""; source: r.host.profile ? r.host.profile.avatar : "" }
         }
-        MouseArea { id: pma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: menu.opened ? menu.close() : menu.open() }
-        Popup {
+        MouseArea { id: pma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: menu.popup(r.host.under(chip)) }
+        PopMenu {
             id: menu
-            x: chip.width - width; y: chip.height + 8; width: 220; padding: 6
-            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
-            enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.quick } NumberAnimation { property: "y"; from: chip.height; to: chip.height + 8; duration: Theme.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
-            exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 100 } }
-            background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusPanel }
-            contentItem: Column {
-                Txt { width: parent.width; text: r.host.profile ? r.host.profile.name : ""; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.Bold; leftPadding: 14; topPadding: 8; bottomPadding: 6 }
-                NavItem { width: parent.width; icon: "bar_chart"; text: Tr.t("Your stats"); onClicked: { menu.close(); r.host.page = "stats" } }
-                NavItem { width: parent.width; icon: Theme.settingsIcon; text: Tr.t("Settings"); onClicked: { menu.close(); r.host.page = "settings" } }
-            }
+            width: 224
+            Txt { width: parent.width; text: r.host.profile ? r.host.profile.name : ""; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; leftPadding: 12; topPadding: 8; bottomPadding: 8 }
+            MenuLine {}
+            MenuRow { icon: "bar_chart"; text: Tr.t("Your stats"); onClicked: { menu.close(); r.host.page = "stats" } }
+            MenuRow { icon: "new_releases"; text: Tr.t("New releases"); onClicked: { menu.close(); r.host.page = "releases" } }
+            MenuRow { icon: "keyboard"; text: Tr.t("Keyboard shortcuts"); onClicked: { menu.close(); r.host.openKeys() } }
+            MenuRow { icon: Theme.settingsIcon; text: Tr.t("Settings"); trailing: "Ctrl+,"; onClicked: { menu.close(); r.host.page = "settings" } }
         }
     }
 
@@ -73,7 +70,7 @@ Item {
     Row {
         visible: r.classic && !r.slim
         anchors.right: buttons.left; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
-        IconButton { id: plugB; visible: r.host.pluginCommands.length > 0; size: 36; iconSize: 19; icon: "extension"; tip: Tr.t("Plugins"); onClicked: r.host.openPluginMenu(plugB.mapToItem(null, 0, 0)) }
+        IconButton { id: plugB; visible: r.host.pluginCommands.length > 0; size: 36; iconSize: 19; icon: "extension"; tip: Tr.t("Plugins"); onClicked: r.host.openPluginMenu(r.host.under(plugB)) }
         IconButton { size: 36; iconSize: 18; icon: "picture_in_picture_alt"; tip: Tr.t("Mini player") + " (Ctrl+M)"; onClicked: r.host.openMini() }
     }
 

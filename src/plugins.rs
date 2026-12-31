@@ -1,4 +1,4 @@
-//! Plugins: small Rhai scripts (docs/plugins.md). A script can only call the functions registered in `engine`,
+//! Plugins: small Rhai scripts (see README.md). A script can only call the functions registered in `engine`,
 //! so files, the network, other programs, the library and the settings are out of reach.
 use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, Map, OptimizationLevel, Scope, AST, FLOAT, INT};
 use serde_json::{json, Value};

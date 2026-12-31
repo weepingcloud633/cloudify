@@ -1,6 +1,6 @@
 ﻿; Cloudify installer, by weepingcloud
 #define AppName "Cloudify"
-#define AppVersion "0.19.0"
+#define AppVersion "0.20.0"
 #define Publisher "weepingcloud"
 
 [Setup]
@@ -21,7 +21,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\cloud-music.exe
+UninstallDisplayIcon={app}\cloudify.exe
 WizardStyle=modern
 CloseApplications=no
 RestartApplications=no
@@ -37,17 +37,23 @@ Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\fonts\GoogleSansFlex-OFL.txt"; DestDir: "{app}\fonts"; Flags: ignoreversion
 Source: "..\fonts\MaterialIcons-LICENSE.txt"; DestDir: "{app}\fonts"; Flags: ignoreversion
 
+[InstallDelete]
+; its name up to 0.19
+Type: files; Name: "{app}\cloud-music.exe"
+
 [Registry]
 ; run on the power-saving (integrated) GPU: on laptops with two GPUs the cursor stutters when a
 ; light app is drawn on the discrete one and copied across. Windows Settings > Graphics shows it.
-Root: HKCU; Subkey: "Software\Microsoft\DirectX\UserGpuPreferences"; ValueType: string; ValueName: "{app}\cloud-music.exe"; ValueData: "GpuPreference=1;"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\DirectX\UserGpuPreferences"; ValueType: string; ValueName: "{app}\cloudify.exe"; ValueData: "GpuPreference=1;"; Flags: uninsdeletevalue
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\cloud-music.exe"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\cloud-music.exe"; Tasks: desktopicon
+Name: "{group}\{#AppName}"; Filename: "{app}\cloudify.exe"
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\cloudify.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\cloud-music.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\cloudify.exe"; Description: "Launch {#AppName}"; Flags: nowait postinstall skipifsilent
+; an update from inside the app opens it again
+Filename: "{app}\cloudify.exe"; Flags: nowait; Check: WizardSilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Cloud Music\cache"
@@ -57,7 +63,8 @@ Type: filesandordirs; Name: "{localappdata}\Cloud Music\cache"
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var R: Integer;
 begin
-  Exec('taskkill.exe', '/F /IM cloud-music.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Exec('taskkill.exe', '/F /IM cloudify.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Exec('taskkill.exe', '/F /IM cloud-music.exe', '', SW_HIDE, ewWaitUntilTerminated, R); // its name up to 0.19
   Sleep(500);
   Result := '';
 end;

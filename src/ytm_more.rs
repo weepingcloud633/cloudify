@@ -1,65 +1,19 @@
+use crate::ytm::{biggest, column, found, post, row_track, text, Byline};
 use serde_json::{json, Value};
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
 const ALBUMS: &str = "EgWKAQIYAWoMEA4QChADEAQQCRAF";
 const ARTISTS: &str = "EgWKAQIgAWoMEA4QChADEAQQCRAF";
 
-fn post(path: &str, body: Value) -> Result<Value, String> {
-    ureq::post(&format!("https://music.youtube.com/youtubei/v1/{path}?prettyPrint=false"))
-        .set("User-Agent", UA)
-        .set("Origin", "https://music.youtube.com")
-        .timeout(std::time::Duration::from_secs(20))
-        .send_json(body)
-        .map_err(|e| e.to_string())?
-        .into_json()
-        .map_err(|e| e.to_string())
-}
-
-fn ctx() -> Value {
-    json!({"client": {"clientName": "WEB_REMIX", "clientVersion": "1.20250101.01.00", "hl": "en", "gl": "US"}})
-}
-
-fn runs_text(col: &Value) -> String {
-    col["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"]
-        .as_array()
-        .map(|r| r.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().concat())
-        .unwrap_or_default()
-}
-
-fn thumb(r: &Value) -> String {
-    r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"]
-        .as_array()
-        .and_then(|a| a.last())
-        .and_then(|t| t["url"].as_str())
-        .unwrap_or("")
-        .to_string()
-}
-
-fn collect_browse(v: &Value, out: &mut Vec<Value>) {
-    match v {
-        Value::Object(m) => {
-            if let Some(r) = m.get("musicResponsiveListItemRenderer") {
-                let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str();
-                let cols = r["flexColumns"].as_array();
-                if let (Some(id), Some(cols)) = (id, cols) {
-                    let title = cols.first().map(runs_text).unwrap_or_default();
-                    let sub = cols.get(1).map(runs_text).unwrap_or_default();
-                    out.push(json!({"browseId": id, "title": title, "sub": sub, "thumb": thumb(r)}));
-                }
-            } else {
-                m.values().for_each(|c| collect_browse(c, out));
-            }
-        }
-        Value::Array(a) => a.iter().for_each(|c| collect_browse(c, out)),
-        _ => {}
-    }
-}
-
 fn search_kind(q: &str, params: &str) -> Vec<Value> {
-    let Ok(resp) = post("search", json!({"context": ctx(), "query": q, "params": params})) else { return vec![] };
-    let mut items = Vec::new();
-    collect_browse(&resp, &mut items);
-    items
+    let Ok(resp) = post("search", json!({"query": q, "params": params})) else { return vec![] };
+    found(&resp, "musicResponsiveListItemRenderer")
+        .into_iter()
+        .filter_map(|r| {
+            let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str()?;
+            Some(json!({"browseId": id, "title": text(column(r, 0)), "sub": text(column(r, 1)), "thumb": biggest(&r["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"])}))
+        })
+        .collect()
 }
 
 pub fn search_all(q: &str) -> Value {
@@ -74,89 +28,78 @@ pub fn search_all(q: &str) -> Value {
     })
 }
 
-fn dur_secs(s: &str) -> u64 {
-    s.split(':').try_fold(0u64, |t, p| p.trim().parse::<u64>().ok().map(|n| t * 60 + n)).unwrap_or(0)
+/// `{title, sub, artists, thumb, tracks}`; `album` and `thumb` are what the page that led here shows
+pub fn album_tracks(browse_id: &str, album: &str, thumb: &str) -> Result<Value, String> {
+    read_album(&post("browse", json!({"browseId": browse_id}))?, browse_id, album, thumb).ok_or_else(|| "Could not open that album".into())
 }
 
-pub fn album_tracks(browse_id: &str, album: &str, artist: &str, thumb: &str) -> Result<Value, String> {
-    let resp = post("browse", json!({"context": ctx(), "browseId": browse_id}))?;
-    let mut rows = Vec::new();
-    fn walk(v: &Value, rows: &mut Vec<Value>) {
-        match v {
-            Value::Object(m) => {
-                if let Some(r) = m.get("musicResponsiveListItemRenderer") {
-                    rows.push(r.clone());
-                } else {
-                    m.values().for_each(|c| walk(c, rows));
-                }
+fn read_album(resp: &Value, browse_id: &str, album: &str, thumb: &str) -> Option<Value> {
+    let headers = found(resp, "musicResponsiveHeaderRenderer");
+    let head = headers.first().copied().unwrap_or(&Value::Null);
+    let title = Some(text(&head["title"])).filter(|t| !t.is_empty()).unwrap_or_else(|| album.to_string());
+    let mut by = Byline::default();
+    by.read(&head["straplineTextOne"]);
+    let pic = found(&head["thumbnail"], "thumbnails").first().map(|t| biggest(t).to_string()).filter(|p| !p.is_empty()).unwrap_or_else(|| thumb.to_string());
+    let tracks: Vec<Value> = found(resp, "musicResponsiveListItemRenderer")
+        .into_iter()
+        .filter_map(row_track)
+        .map(|mut t| {
+            if t["artist"] == "" {
+                t["artist"] = json!(by.artist());
+                t["artists"] = json!(by.artists);
             }
-            Value::Array(a) => a.iter().for_each(|c| walk(c, rows)),
-            _ => {}
-        }
-    }
-    walk(&resp, &mut rows);
-    let tracks: Vec<Value> = rows
-        .iter()
-        .filter_map(|r| {
-            let id = r["playlistItemData"]["videoId"].as_str()?;
-            let title = runs_text(r["flexColumns"].as_array()?.first()?);
-            let dur = r["fixedColumns"][0]["musicResponsiveListItemFixedColumnRenderer"]["text"]["runs"][0]["text"].as_str().map(dur_secs).unwrap_or(0);
-            Some(json!({"id": id, "title": title, "artist": artist, "album": album, "dur": dur, "thumb": thumb}))
+            t["album"] = json!(title);
+            t["albumId"] = json!(browse_id);
+            t["thumb"] = json!(pic);
+            t
         })
         .collect();
-    if tracks.is_empty() {
-        return Err("Could not open that album".into());
-    }
-    Ok(Value::Array(tracks))
+    // "Album • 2022", then "18 songs • 1 hour, 14 minutes"
+    let sub = [by.artist(), text(&head["subtitle"]), text(&head["secondSubtitle"])].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ");
+    (!tracks.is_empty()).then(|| json!({"title": title, "sub": sub, "artists": by.artists, "thumb": pic, "tracks": tracks}))
 }
 
-/// (browse id, name, picture)
+/// (browse id, name, picture); the same name beats the first hit
 pub fn find_artist(name: &str) -> Option<(String, String, String)> {
-    let first = search_kind(name, ARTISTS).into_iter().next()?;
-    Some((first["browseId"].as_str()?.to_string(), first["title"].as_str().unwrap_or(name).to_string(), first["thumb"].as_str().unwrap_or("").to_string()))
+    let hits = search_kind(name, ARTISTS);
+    let same = |h: &&Value| h["title"].as_str().is_some_and(|t| t.to_lowercase() == name.to_lowercase());
+    let hit = hits.iter().find(same).or(hits.first())?;
+    Some((hit["browseId"].as_str()?.to_string(), hit["title"].as_str().unwrap_or(name).to_string(), hit["thumb"].as_str().unwrap_or("").to_string()))
 }
 
 pub fn artist_page(browse_id: &str, name: &str, thumb_url: &str) -> Result<Value, String> {
-    let resp = post("browse", json!({"context": ctx(), "browseId": browse_id}))?;
+    let resp = post("browse", json!({"browseId": browse_id}))?;
     let h = &resp["header"];
     let hdr = if h["musicImmersiveHeaderRenderer"].is_object() { &h["musicImmersiveHeaderRenderer"] } else { &h["musicVisualHeaderRenderer"] };
-    let title = hdr["title"]["runs"][0]["text"].as_str().unwrap_or(name).to_string();
-    let desc = hdr["description"]["runs"][0]["text"].as_str().unwrap_or("").chars().take(280).collect::<String>();
-    let pic = hdr["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|t| t["url"].as_str()).unwrap_or(thumb_url).to_string();
-    let (mut songs, mut albums): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
-    fn walk(v: &Value, name: &str, songs: &mut Vec<Value>, albums: &mut Vec<Value>) {
-        match v {
-            Value::Object(m) => {
-                if let Some(r) = m.get("musicResponsiveListItemRenderer") {
-                    if let (Some(id), Some(cols)) = (r["playlistItemData"]["videoId"].as_str(), r["flexColumns"].as_array()) {
-                        songs.push(json!({"id": id, "title": cols.first().map(runs_text).unwrap_or_default(), "artist": name, "album": "", "dur": 0, "thumb": thumb(r)}));
-                    }
-                } else if let Some(r) = m.get("musicTwoRowItemRenderer") {
-                    let bid = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().unwrap_or("");
-                    if bid.starts_with("MPRE") {
-                        let sub: String = r["subtitle"]["runs"].as_array().map(|a| a.iter().filter_map(|x| x["text"].as_str()).collect::<Vec<_>>().concat()).unwrap_or_default();
-                        let t = r["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].as_array().and_then(|a| a.last()).and_then(|t| t["url"].as_str()).unwrap_or("");
-                        albums.push(json!({"browseId": bid, "title": r["title"]["runs"][0]["text"].as_str().unwrap_or(""), "sub": sub, "thumb": t}));
-                    }
-                } else {
-                    m.values().for_each(|c| walk(c, name, songs, albums));
-                }
-            }
-            Value::Array(a) => a.iter().for_each(|c| walk(c, name, songs, albums)),
-            _ => {}
+    let title = Some(text(&hdr["title"])).filter(|t| !t.is_empty()).unwrap_or_else(|| name.to_string());
+    let desc = text(&hdr["description"]).chars().take(280).collect::<String>();
+    let pic = Some(biggest(&hdr["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"])).filter(|p| !p.is_empty()).unwrap_or(thumb_url).to_string();
+    let mut songs: Vec<Value> = found(&resp["contents"], "musicResponsiveListItemRenderer").into_iter().filter_map(row_track).collect();
+    for s in songs.iter_mut().filter(|s| s["artist"] == "") {
+        s["artist"] = json!(title);
+        s["artists"] = json!([{"name": title, "id": browse_id}]);
+    }
+    let (mut albums, mut fans): (Vec<Value>, Vec<Value>) = (Vec::new(), Vec::new());
+    for r in found(&resp["contents"], "musicTwoRowItemRenderer") {
+        let id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().unwrap_or("");
+        let item = json!({"browseId": id, "title": text(&r["title"]), "sub": text(&r["subtitle"]), "thumb": biggest(&r["thumbnailRenderer"]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"])});
+        if id.starts_with("MPRE") {
+            albums.push(item);
+        } else if id.starts_with("UC") {
+            fans.push(item);
         }
     }
-    walk(&resp["contents"], &title, &mut songs, &mut albums);
     if songs.is_empty() && albums.is_empty() {
         return Err("Could not open that artist".into());
     }
     songs.truncate(25);
     albums.truncate(20);
-    Ok(json!({"name": title, "desc": desc, "thumb": pic, "songs": songs, "albums": albums}))
+    fans.truncate(12);
+    Ok(json!({"id": browse_id, "name": title, "desc": desc, "listeners": text(&hdr["monthlyListenerCount"]), "thumb": pic, "songs": songs, "albums": albums, "fans": fans}))
 }
 
 pub fn suggest(q: &str) -> Vec<String> {
-    let Ok(resp) = post("music/get_search_suggestions", json!({"context": ctx(), "input": q})) else { return vec![] };
+    let Ok(resp) = post("music/get_search_suggestions", json!({"input": q})) else { return vec![] };
     let mut out = Vec::new();
     if let Some(sections) = resp["contents"].as_array() {
         for s in sections {
@@ -349,4 +292,22 @@ pub fn watch_poll() -> Value {
         }
     }
     Value::Array(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_album_page_names_the_album_and_the_guests() {
+        let link = |t: &str, id: &str| json!({"text": t, "navigationEndpoint": {"browseEndpoint": {"browseId": id}}});
+        let col = |runs: Value| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}});
+        let row = |id: &str, by: Value| json!({"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": id}, "flexColumns": [col(json!([{"text": id}])), col(by), col(json!([{"text": "4M plays"}]))], "fixedColumns": [{"musicResponsiveListItemFixedColumnRenderer": {"text": {"runs": [{"text": "2:05"}]}}}]}});
+        let resp = json!({"h": {"musicResponsiveHeaderRenderer": {"title": {"runs": [{"text": "Real Album"}]}, "straplineTextOne": {"runs": [link("A", "UC1")]}, "subtitle": {"runs": [{"text": "Single"}, {"text": " • "}, {"text": "2026"}]}}},
+            "s": [row("one", json!([])), row("two", json!([link("A", "UC1"), {"text": " & "}, link("B", "UC2")]))]});
+        let a = read_album(&resp, "MPRE1", "2026", "pic").unwrap();
+        assert_eq!((a["title"].as_str(), a["sub"].as_str()), (Some("Real Album"), Some("A • Single • 2026")));
+        assert_eq!((a["tracks"][0]["artist"].as_str(), a["tracks"][0]["album"].as_str(), a["tracks"][0]["dur"].as_u64()), (Some("A"), Some("Real Album"), Some(125)));
+        assert_eq!((a["tracks"][1]["artist"].as_str(), a["tracks"][1]["thumb"].as_str()), (Some("A, B"), Some("pic")));
+    }
 }

@@ -45,7 +45,6 @@ Item {
                 IconButton { icon: Theme.import_; tip: Tr.t("Import playlist"); size: 32; iconSize: 15; ink: Theme.primary; onClicked: r.app.openImport() }
                 Item { Layout.preferredWidth: 4 }
             }
-            NavItem { width: parent.width; icon: "file_download"; text: Tr.t("Import playlist"); onClicked: r.app.openImport() }
             NavItem {
                 width: parent.width; icon: "push_pin"; text: Tr.t("Pinned playlists"); chevron: true; open: r.pinnedOpen
                 onClicked: r.pinnedOpen = !r.pinnedOpen
@@ -99,9 +98,29 @@ Item {
                     PlaylistArt { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 32; height: 32; radius: 9; pl: modelData }
                 }
             }
+            // artists you follow, albums you keep
+            RowLayout {
+                visible: !r.folded && savedR.count > 0
+                width: parent.width; spacing: 8; height: 32
+                Item { Layout.preferredWidth: 4 }
+                Txt { text: Tr.t("Artists and albums"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
+                Squiggle { Layout.fillWidth: true; Layout.alignment: Qt.AlignVCenter }
+                Item { Layout.preferredWidth: 8 }
+            }
+            Repeater {
+                id: savedR
+                model: r.app.lib.saved || []
+                delegate: NavItem {
+                    required property var modelData
+                    width: side.width
+                    icon: ""; text: modelData.title; onClicked: r.app.openSaved(modelData)
+                    Cover { x: 14; anchors.verticalCenter: parent.verticalCenter; width: 32; height: 32; radius: modelData.browseId.indexOf("UC") === 0 ? 16 : 6; source: modelData.thumb || "" }
+                }
+            }
         }
     }
 
+    Rectangle { x: scroller.x; y: scroller.y + scroller.height; width: scroller.width - 12; height: 1; color: Theme.fg; opacity: 0.08 }
     NavItem {
         x: scroller.x; width: scroller.width
         y: parent.height - 14 - 56 - 4 - height

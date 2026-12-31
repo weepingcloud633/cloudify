@@ -11,8 +11,12 @@ Item {
     property color ringColor: Theme.primary
     property real spin: 0
     readonly property bool ready: img.status === Image.Ready
-    // thumbnails come in any size: ask for the right one
-    readonly property int px: Math.min(1024, Math.max(256, Math.ceil(Math.max(width, height) * 2 / 256) * 256))
+    // thumbnails come in any size: only as many pixels as are drawn, in steps, so resizing does not load again and again
+    readonly property bool wide: source.indexOf("i.ytimg.com") >= 0 // only the middle square is shown
+    readonly property int px: {
+        var n = Math.max(width, height, 1) * Screen.devicePixelRatio, step = n <= 128 ? 64 : n <= 512 ? 128 : 256
+        return Math.min(1024, Math.ceil(n / step) * step)
+    }
     // no plain http, and no file on a network path: Windows would log in to that server
     function sharp(u) {
         if (!/^(https:\/\/|file:\/\/\/[A-Za-z]:\/)/.test(u)) return ""
@@ -26,12 +30,12 @@ Item {
         id: img
         visible: false
         source: r.sharp(r.source)
-        sourceSize.width: Math.max(128, Math.ceil(r.width * 2 / 128) * 128)
-        sourceSize.height: Math.max(128, Math.ceil(r.height * 2 / 128) * 128)
+        sourceSize: Qt.size(r.wide ? Math.ceil(r.px * 1.78) : r.px, r.wide ? Math.ceil(r.px * 1.34) : r.px)
         asynchronous: true
         cache: true
     }
     Rectangle { anchors.fill: parent; radius: r.radius; color: Theme.containerHigh; visible: !r.ready }
+    Loader { active: r.source === "" && r.height >= 32; anchors.centerIn: parent; sourceComponent: Component { Txt { text: "music_note"; color: Theme.fgVariant; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: Math.round(Math.min(r.height * 0.5, 96)) } } }
     ShaderEffect {
         anchors.fill: parent
         visible: r.ready
@@ -42,8 +46,8 @@ Item {
         property real radius: r.radius
         property real borderWidth: 0
         property color borderColor: "transparent"
-        property size uvScale: r.source.indexOf("i.ytimg.com") >= 0 ? Qt.size(0.5625, 0.75) : Qt.size(1, 1)
-        property size uvOffset: r.source.indexOf("i.ytimg.com") >= 0 ? Qt.size(0.21875, 0.125) : Qt.size(0, 0)
+        property size uvScale: r.wide ? Qt.size(0.5625, 0.75) : Qt.size(1, 1)
+        property size uvOffset: r.wide ? Qt.size(0.21875, 0.125) : Qt.size(0, 0)
         property real waviness: r.waviness
         property real wavelength: 14
         property real phase: r.spin

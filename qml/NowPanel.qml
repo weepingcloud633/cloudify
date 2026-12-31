@@ -18,7 +18,7 @@ Rectangle {
         Txt { x: 16; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 110; text: r.mode === "queue" ? Tr.t("Queue") : (r.app.contextName !== "" ? r.app.contextName : Tr.t("Now playing")); elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 16; font.weight: Font.Bold }
         Row {
             anchors.right: parent.right; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
-            IconButton { id: more; visible: r.mode === "now" && r.cur !== null; size: 36; iconSize: 20; icon: "more_horiz"; tip: Tr.t("More options"); onClicked: r.app.songMenuFor(r.cur, more.mapToItem(null, 0, more.height)) }
+            IconButton { id: more; visible: r.mode === "now" && r.cur !== null; size: 36; iconSize: 20; icon: "more_horiz"; tip: Tr.t("More options"); onClicked: r.app.songMenuFor(r.cur, r.app.under(more)) }
             IconButton { visible: r.mode === "queue" && r.next.length > 0; size: 36; iconSize: 20; icon: "clear_all"; tip: Tr.t("Clear queue"); onClicked: r.app.clearUpNext() }
             IconButton { size: 36; iconSize: 20; icon: "close"; tip: Tr.t("Close"); onClicked: r.app.setPanel("") }
         }
@@ -26,7 +26,7 @@ Rectangle {
 
     component Row2: Item {
         id: q
-        property var song
+        property var song: null
         property bool live: false
         property bool removable: true
         signal clicked()
@@ -38,7 +38,11 @@ Rectangle {
         Column {
             anchors.left: qc.right; anchors.leftMargin: 12; anchors.right: parent.right; anchors.rightMargin: 40; anchors.verticalCenter: parent.verticalCenter; spacing: 1
             Txt { width: parent.width; text: q.song ? q.song.title : ""; elide: Text.ElideRight; color: q.live ? Theme.primary : Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.Medium }
-            Txt { width: parent.width; text: q.song ? q.song.artist : ""; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13 }
+            Row {
+                width: parent.width; spacing: 4
+                Txt { id: recT; visible: q.song !== null && q.song !== undefined && q.song.rec === true; anchors.verticalCenter: parent.verticalCenter; text: "shuffle_on"; color: Theme.primary; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 14; Accessible.name: Tr.t("Recommended") }
+                Artists { width: parent.width - (recT.visible ? 18 : 0); app: r.app; song: q.song }
+            }
         }
         PlayingBars { visible: q.live; running: visible && r.app.playing; anchors.right: parent.right; anchors.rightMargin: 14; anchors.verticalCenter: parent.verticalCenter }
         IconButton { id: rm; visible: q.removable && !q.live; opacity: qma.containsMouse || hovered ? 1 : 0; anchors.right: parent.right; anchors.rightMargin: 4; anchors.verticalCenter: parent.verticalCenter; size: 32; iconSize: 18; icon: "close"; tip: Tr.t("Remove"); onClicked: q.removed() }
@@ -51,7 +55,7 @@ Rectangle {
         x: 8; y: qh.y + qh.height; width: parent.width - 16; height: parent.height - y - 6
         clip: true; boundsBehavior: Flickable.StopAtBounds
         model: visible ? r.next : []
-        ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+        ScrollBar.vertical: Bar { }
         delegate: Row2 {
             required property var modelData
             required property int index
@@ -77,24 +81,24 @@ Rectangle {
         y: 56; width: parent.width; height: parent.height - 56
         contentHeight: col.height + 24
         clip: true; boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+        ScrollBar.vertical: Bar { }
         Column {
             id: col
             x: 16; width: parent.width - 32; spacing: 16
             Cover {
                 id: big
                 width: parent.width; height: width; radius: Theme.radiusPanel; source: r.cur ? r.cur.thumb : ""
-                MouseArea { anchors.fill: parent; enabled: r.cur !== null; cursorShape: Qt.PointingHandCursor; onClicked: r.app.immersive = true }
+                MouseArea { anchors.fill: parent; enabled: r.cur !== null; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => { if (m.button === Qt.RightButton) r.app.songMenuFor(r.cur, mapToItem(null, m.x, m.y)); else r.app.immersive = true } }
                 NumberAnimation on scale { id: bigIn; running: false; from: 0.96; to: 1; duration: Theme.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve }
             }
-            Connections { target: r.app; function onCurChanged() { if (Theme.motion && r.visible) bigIn.restart() } }
+            Connections { target: r.app; property string was: ""; function onCurChanged() { var id = r.cur ? r.cur.id : ""; if (id !== was && Theme.motion && r.visible) bigIn.restart(); was = id } }
             Item {
                 width: parent.width; height: 54
                 Column {
                     width: parent.width - 44; spacing: 2
                     Txt { width: parent.width; text: r.cur ? r.cur.title : Tr.t("Nothing playing"); elide: Text.ElideRight; color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 22; font.weight: Font.Bold }
-                    Txt { id: art; width: parent.width; text: r.cur ? r.cur.artist : Tr.t("Search for a song"); elide: Text.ElideRight; color: ama.containsMouse ? Theme.fg : Theme.fgVariant; font.underline: ama.containsMouse; font.family: Theme.bodyFont; font.pixelSize: 15
-                        MouseArea { id: ama; width: Math.min(art.implicitWidth, art.width); height: parent.height; enabled: r.cur !== null && r.cur.id.indexOf("local:") !== 0; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.goToArtist(r.cur.artist) } }
+                    Artists { visible: r.cur !== null; width: parent.width; app: r.app; song: r.cur; font.pixelSize: 15 }
+                    Txt { visible: r.cur === null; text: Tr.t("Search for a song"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 15 }
                 }
                 IconButton { readonly property bool liked: r.cur !== null && r.app.isLiked(r.cur.id); visible: r.cur !== null; anchors.right: parent.right; y: 4; pop: true; icon: liked ? Theme.heartFill : Theme.heart; active: liked; tip: liked ? Tr.t("Remove from Liked songs") : Tr.t("Save to Liked songs"); onClicked: r.app.toggleLike(r.cur) }
             }

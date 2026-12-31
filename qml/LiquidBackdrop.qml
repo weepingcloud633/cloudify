@@ -1,4 +1,4 @@
-﻿import QtQuick
+import QtQuick
 
 // Swiftify's liquid_backdrop.frag. Drawn small and stretched, which blurs it for free.
 Item {
@@ -37,31 +37,5 @@ Item {
         property color c4: r.shade(4)
         fragmentShader: "qrc:/shaders/liquid_backdrop.frag.qsb"
     }
-    readonly property real sigma: 28
-    readonly property real scale: Math.max(1 / 8, 2 / sigma)
-    readonly property size tex: Qt.size(Math.max(1, Math.ceil(width * scale)), Math.max(1, Math.ceil(height * scale)))
-    ShaderEffectSource { id: fieldTex; anchors.fill: parent; sourceItem: field; hideSource: true; visible: false; smooth: true; textureSize: r.tex }
-    ShaderEffect {
-        id: across
-        anchors.fill: parent
-        property variant source: fieldTex
-        property vector2d texelStep: Qt.vector2d(1 / r.tex.width, 0)
-        property real sigma: r.sigma * r.scale
-        fragmentShader: "qrc:/shaders/backdrop_blur.frag.qsb"
-    }
-    ShaderEffectSource { id: acrossTex; anchors.fill: parent; sourceItem: across; hideSource: true; visible: false; smooth: true; textureSize: r.tex }
-    ShaderEffect {
-        id: down
-        anchors.fill: parent
-        property variant source: acrossTex
-        property vector2d texelStep: Qt.vector2d(0, 1 / r.tex.height)
-        property real sigma: r.sigma * r.scale
-        fragmentShader: "qrc:/shaders/backdrop_blur.frag.qsb"
-    }
-    ShaderEffectSource { id: blurTex; anchors.fill: parent; sourceItem: down; hideSource: true; visible: false; smooth: true; textureSize: r.tex }
-    ShaderEffect {
-        anchors.fill: parent
-        property variant source: blurTex
-        fragmentShader: "qrc:/shaders/backdrop_composite.frag.qsb"
-    }
+    Blur { anchors.fill: parent; what: field }
 }

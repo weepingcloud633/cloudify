@@ -9,8 +9,8 @@ if (Test-Path stage) { Remove-Item stage -Recurse -Force }
 New-Item -ItemType Directory stage | Out-Null
 # CARGO_TARGET_DIR can move the output
 $target = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).target_directory
-Copy-Item "$target\release\cloud-music.exe" stage\
-windeployqt6 --release --qmldir qml --no-translations --no-system-d3d-compiler --no-opengl-sw --skip-plugin-types iconengines,generic,networkinformation stage\cloud-music.exe | Out-Null
+Copy-Item "$target\release\cloudify.exe" stage\
+windeployqt6 --release --qmldir qml --no-translations --no-system-d3d-compiler --no-opengl-sw --skip-plugin-types iconengines,generic,networkinformation stage\cloudify.exe | Out-Null
 # the app uses only the Basic Quick Controls style; the other styles are never loaded
 foreach ($s in "FluentWinUI3", "Fusion", "Imagine", "Material", "Universal", "Windows") {
     Remove-Item "stage\qml\QtQuick\Controls\$s" -Recurse -Force -ErrorAction SilentlyContinue

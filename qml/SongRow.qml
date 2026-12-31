@@ -11,11 +11,16 @@ Item {
     property string context: ""
     property bool spotify: false
     property bool numbered: true
-    property bool showAlbum: width > 620
+    property bool showAlbum: width > (showPlays ? 480 : 700)
+    property bool showPlays: false // instead of the album
+    property string plId: "" // the user's own playlist it is shown in
+    property bool movable: false
+    signal dragged(real y) // in this row
+    signal dropped()
     property bool faded: false
     readonly property bool current: app.cur !== null && song.id !== "" && app.cur.id === song.id
     readonly property bool liked: song.id !== "" && app.isLiked(song.id)
-    readonly property bool hovered: ma.containsMouse || likeB.hovered || moreB.hovered || artistMa.containsMouse
+    readonly property bool hovered: ma.containsMouse || likeB.hovered || moreB.hovered || hideB.hovered || artistT.hovered || albMa.containsMouse
     height: 56
 
     function activate() {
@@ -32,7 +37,15 @@ Item {
     MouseArea {
         id: ma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
         acceptedButtons: Qt.LeftButton | Qt.RightButton
+        property real downY: 0
+        property bool moving: false
+        preventStealing: row.movable
+        onPressed: m => { downY = m.y; moving = false }
+        onPositionChanged: m => { if (row.movable && (pressedButtons & Qt.LeftButton)) { if (Math.abs(m.y - downY) > 10) moving = true; if (moving) row.dragged(m.y) } }
+        onReleased: if (moving) row.dropped()
+        onCanceled: { moving = false; row.dropped() }
         onClicked: m => {
+            if (moving) return
             if (m.button === Qt.RightButton) { if (!row.spotify) row.app.songMenuFor(row.song, ma.mapToItem(null, m.x, m.y)) }
             else row.activate()
         }
@@ -41,7 +54,7 @@ Item {
 
     RowLayout {
         anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 12
-        opacity: row.spotify || (row.app.canPlay(row.song) && !row.faded) ? 1 : 0.38
+        opacity: row.spotify || (row.app.canPlay(row.song) && !row.faded) ? 1 : 0.5
         Item {
             visible: row.numbered
             Layout.preferredWidth: 28; Layout.fillHeight: true
@@ -61,20 +74,19 @@ Item {
         ColumnLayout {
             Layout.fillWidth: true; spacing: 1
             Txt { Layout.fillWidth: true; text: row.song.title; color: row.current ? Theme.primary : Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.Medium; elide: Text.ElideRight }
-            Txt {
-                id: artistT
-                Layout.fillWidth: true; text: row.song.artist; color: artistMa.containsMouse ? Theme.fg : Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; font.underline: artistMa.containsMouse; elide: Text.ElideRight
-                MouseArea {
-                    id: artistMa
-                    width: Math.min(artistT.implicitWidth, artistT.width); height: parent.height
-                    enabled: !row.spotify && row.song.artist !== "" && row.song.id.indexOf("local:") !== 0
-                    hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: row.app.goToArtist(row.song.artist)
-                }
-            }
+            Artists { id: artistT; Layout.fillWidth: true; app: row.app; song: row.song }
         }
-        Txt { visible: row.showAlbum; Layout.preferredWidth: Math.round(row.width * 0.28); text: row.song.album || ""; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; elide: Text.ElideRight }
+        Txt {
+            id: alb
+            readonly property bool goes: !row.showPlays && !row.spotify && (row.song.albumId || "") !== ""
+            visible: row.showAlbum; Layout.preferredWidth: Math.round(row.width * 0.28)
+            text: row.showPlays ? (row.song.plays || "") : (row.song.album || ""); color: albMa.containsMouse ? Theme.fg : Theme.fgVariant; font.underline: albMa.containsMouse
+            font.family: Theme.bodyFont; font.pixelSize: 13; elide: Text.ElideRight
+            MouseArea { id: albMa; width: Math.min(alb.implicitWidth, alb.width); height: parent.height; enabled: alb.goes; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: row.app.goToAlbum(row.song) }
+        }
+        IconButton { id: hideB; visible: row.plId !== ""; Layout.preferredWidth: 32; opacity: row.faded || row.hovered ? 1 : 0; size: 32; iconSize: 18; icon: row.faded ? "visibility_off" : "remove_circle_outline"; tip: row.faded ? Tr.t("Show in this playlist") : Tr.t("Hide in this playlist"); onClicked: row.app.toggleHide(row.plId, row.song) }
         IconButton { id: likeB; Layout.preferredWidth: 32; opacity: row.liked || row.hovered ? 1 : 0; size: 32; iconSize: 18; pop: true; tip: row.liked ? Tr.t("Remove from Liked songs") : Tr.t("Save to Liked songs"); icon: row.liked ? Theme.heartFill : Theme.heart; active: row.liked; enabled: !row.spotify; onClicked: row.app.toggleLike(row.song) }
         Txt { text: row.song.dur > 0 ? row.app.fmt(row.song.dur) : ""; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight }
-        IconButton { id: moreB; Layout.preferredWidth: 32; opacity: row.hovered && !row.spotify ? 1 : 0; size: 32; iconSize: 20; tip: Tr.t("More options"); icon: "more_horiz"; enabled: !row.spotify; onClicked: row.app.songMenuFor(row.song, moreB.mapToItem(null, 0, moreB.height)) }
+        IconButton { id: moreB; Layout.preferredWidth: 32; opacity: row.hovered && !row.spotify ? 1 : 0; size: 32; iconSize: 20; tip: Tr.t("More options"); icon: "more_horiz"; enabled: !row.spotify; onClicked: row.app.songMenuFor(row.song, row.app.under(moreB)) }
     }
 }

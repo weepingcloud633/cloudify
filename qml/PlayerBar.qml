@@ -33,7 +33,7 @@ Item {
                 id: art
                 visible: r.app.cur !== null
                 x: 12; anchors.verticalCenter: parent.verticalCenter; width: 56; height: 56; radius: 4; source: r.app.cur ? r.app.cur.thumb : ""
-                MouseArea { id: artMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.expand() }
+                MouseArea { id: artMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => { if (m.button === Qt.RightButton) r.app.songMenuFor(r.app.cur, mapToItem(null, m.x, m.y)); else r.expand() } }
                 Rectangle {
                     anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4; width: 22; height: 22; radius: 11; color: "#b3000000"
                     opacity: artMa.containsMouse ? 1 : 0; Behavior on opacity { NumberAnimation { duration: Theme.quick } }
@@ -46,8 +46,8 @@ Item {
                 width: Math.min(Math.max(ti.implicitWidth, ar.implicitWidth), parent.width - 80 - 40)
                 Txt { id: ti; width: parent.width; text: r.app.cur ? r.app.cur.title : ""; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold; elide: Text.ElideRight
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: r.expand() } }
-                Txt { id: ar; width: parent.width; text: r.app.loading ? Tr.t("Loading…") : (r.app.cur ? r.app.cur.artist : ""); color: r.app.loading ? Theme.primary : (arMa.containsMouse ? Theme.fg : Theme.fgVariant); font.underline: arMa.containsMouse; font.family: Theme.bodyFont; font.pixelSize: 12; elide: Text.ElideRight
-                    MouseArea { id: arMa; anchors.fill: parent; enabled: !r.app.loading && r.app.cur !== null && r.app.cur.id.indexOf("local:") !== 0; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.goToArtist(r.app.cur.artist) } }
+                Artists { id: ar; visible: !r.app.loading; width: parent.width; app: r.app; song: r.app.cur; font.pixelSize: 12 }
+                Txt { visible: r.app.loading; text: Tr.t("Loading…"); color: Theme.primary; font.family: Theme.bodyFont; font.pixelSize: 12 }
             }
             IconButton {
                 readonly property bool liked: r.app.cur !== null && r.app.isLiked(r.app.cur.id)
@@ -66,7 +66,7 @@ Item {
         x: r.side; width: r.width - 2 * r.side; anchors.verticalCenter: parent.verticalCenter; spacing: 2
         Row {
             anchors.horizontalCenter: parent.horizontalCenter; spacing: 6
-            IconButton { anchors.verticalCenter: parent.verticalCenter; icon: "shuffle"; iconSize: 20; dot: true; active: r.app.shuffle; tip: Tr.t("Shuffle"); onClicked: r.app.shuffle = !r.app.shuffle }
+            IconButton { anchors.verticalCenter: parent.verticalCenter; icon: r.app.shuffleIcon; iconSize: 20; dot: true; active: r.app.shuffle; tip: r.app.shuffleTip; onClicked: r.app.cycleShuffle() }
             IconButton { anchors.verticalCenter: parent.verticalCenter; icon: Theme.prev; iconSize: 26; tip: Tr.t("Previous"); onClicked: r.app.prev() }
             Item { width: 44; height: 40; PlayButton { anchors.centerIn: parent; width: 36; height: 36; fill: Theme.fg; ink: Theme.background; playing: r.app.playing; enabled: r.app.cur !== null; onClicked: r.app.toggle() } }
             IconButton { anchors.verticalCenter: parent.verticalCenter; icon: Theme.next; iconSize: 26; tip: Tr.t("Next"); onClicked: r.app.next() }
@@ -82,7 +82,8 @@ Item {
                 position: r.app.position; duration: r.app.duration; playing: r.app.playing
                 onSeeked: ms => r.app.seek(ms)
             }
-            Txt { x: parent.width - 40; width: 40; anchors.verticalCenter: parent.verticalCenter; text: r.app.fmt(r.app.duration / 1000); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
+            Txt { x: parent.width - 40; width: 40; anchors.verticalCenter: parent.verticalCenter; text: r.app.endText; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: r.app.timeLeft = !r.app.timeLeft } }
         }
     }
 
@@ -94,7 +95,7 @@ Item {
         IconButton { anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: "lyrics"; tip: Tr.t("Lyrics"); onClicked: r.app.openPanel("lyrics") }
         IconButton { anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; dot: true; icon: "queue_music"; tip: Tr.t("Queue"); active: r.app.panel === "queue"; onClicked: r.app.setPanel(active ? "" : "queue") }
         IconButton { visible: r.roomy || r.app.sleepOn; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; dot: true; icon: "bedtime"; tip: Tr.t("Sleep timer"); active: r.app.sleepOn; onClicked: r.app.openSleep() }
-        IconButton { id: plugB; visible: r.app.pluginCommands.length > 0; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 19; icon: "extension"; tip: Tr.t("Plugins"); onClicked: r.app.openPluginMenu(plugB.mapToItem(null, 0, 0)) }
+        IconButton { id: plugB; visible: r.app.pluginCommands.length > 0; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: "extension"; tip: Tr.t("Plugins"); onClicked: r.app.openPluginMenu(r.app.under(plugB)) }
         IconButton { visible: r.roomy; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: "tune"; tip: Tr.t("Sound"); onClicked: r.app.openPanel("sound") }
         IconButton { anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: r.app.volume < 0.01 ? Theme.volumeMute : (r.app.volume < 0.5 ? "volume_down" : Theme.volume); tip: r.app.volume < 0.01 ? Tr.t("Unmute") : Tr.t("Mute"); onClicked: r.app.toggleMute() }
         Item {
@@ -114,7 +115,7 @@ Item {
                 onWheel: w => r.app.volume = Math.min(1, Math.max(0, r.app.volume + (w.angleDelta.y > 0 ? 0.05 : -0.05)))
             }
         }
-        IconButton { visible: r.roomy; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 18; icon: "picture_in_picture_alt"; tip: Tr.t("Mini player") + " (Ctrl+M)"; onClicked: r.app.openMini() }
-        IconButton { anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 19; icon: Theme.expand; tip: Tr.t("Full screen"); onClicked: r.expand() }
+        IconButton { visible: r.roomy; anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: "picture_in_picture_alt"; tip: Tr.t("Mini player") + " (Ctrl+M)"; onClicked: r.app.openMini() }
+        IconButton { anchors.verticalCenter: parent.verticalCenter; size: 34; iconSize: 20; icon: Theme.expand; tip: Tr.t("Full screen"); onClicked: r.expand() }
     }
 }

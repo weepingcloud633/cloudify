@@ -16,7 +16,7 @@ pub fn log_play(track: &Value, secs: u64) {
     if id.is_empty() || secs < 20 {
         return;
     }
-    let line = json!({"t": now(), "id": id, "title": track["title"], "artist": track["artist"], "thumb": track["thumb"], "secs": secs});
+    let line = json!({"t": now(), "id": id, "title": track["title"], "artist": track["artist"], "artists": track["artists"], "album": track["album"], "dur": track["dur"], "thumb": track["thumb"], "secs": secs});
     // past 3 MB the older half goes
     if std::fs::metadata(file()).map(|m| m.len() > 3_000_000).unwrap_or(false) {
         if let Ok(text) = std::fs::read_to_string(file()) {
@@ -27,6 +27,23 @@ pub fn log_play(track: &Value, secs: u64) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file()) {
         let _ = writeln!(f, "{line}");
     }
+}
+
+pub fn on_repeat() -> Vec<Value> {
+    most_played(&std::fs::read_to_string(file()).unwrap_or_default(), now().saturating_sub(30 * 86400))
+}
+
+/// at least three plays since `since`, most first
+fn most_played(text: &str, since: u64) -> Vec<Value> {
+    let mut songs: HashMap<String, (Value, u64)> = HashMap::new();
+    for v in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|v| v["t"].as_u64().unwrap_or(0) >= since) {
+        let id = v["id"].as_str().unwrap_or("").to_string();
+        let e = songs.entry(id).or_insert((Value::Null, 0));
+        *e = (v, e.1 + 1);
+    }
+    let mut top: Vec<_> = songs.into_values().filter(|s| s.1 >= 3).collect();
+    top.sort_by(|a, b| b.1.cmp(&a.1).then(b.0["t"].as_u64().cmp(&a.0["t"].as_u64())));
+    top.into_iter().take(30).map(|(v, _)| json!({"id": v["id"], "title": v["title"], "artist": v["artist"], "artists": v["artists"], "album": v["album"].as_str().unwrap_or(""), "dur": v["dur"].as_u64().unwrap_or(0), "thumb": v["thumb"]})).collect()
 }
 
 /// `{totalSecs, plays, weekSecs, songs, artists, days: [secs x14]}`
@@ -53,7 +70,7 @@ pub fn summary() -> Value {
         }
         let e = songs.entry(v["id"].as_str().unwrap_or("").to_string()).or_insert((v.clone(), 0));
         e.1 += 1;
-        let name = v["artist"].as_str().unwrap_or("").split([',', '&']).next().unwrap_or("").trim().to_string();
+        let name = crate::mixes::lead_artist(&v);
         if !name.is_empty() {
             let a = artists.entry(name).or_default();
             a.0 += secs;
@@ -70,4 +87,15 @@ pub fn summary() -> Value {
         "artists": a.iter().take(10).map(|(n, (secs, p))| json!({"name": n, "secs": secs, "plays": p})).collect::<Vec<_>>(),
         "days": days,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn on_repeat_needs_three_recent_plays() {
+        let line = |t: u64, id: &str| format!("{{\"t\":{t},\"id\":\"{id}\",\"title\":\"{id}\"}}\n");
+        let text: String = [(1, "old"), (2, "old"), (3, "old"), (50, "a"), (51, "a"), (52, "a"), (53, "b"), (54, "b"), (55, "c"), (56, "c"), (57, "c"), (58, "c")].iter().map(|(t, i)| line(*t, i)).collect();
+        let got = super::most_played(&text, 40);
+        assert_eq!(got.iter().map(|v| v["id"].as_str().unwrap()).collect::<Vec<_>>(), ["c", "a"]);
+    }
 }

@@ -22,7 +22,7 @@ Item {
     }
     readonly property string context: isArtist ? "artist:" + app.artist.name : (isPlaylist ? "playlist:" + app.shownPlaylist.id : (page === "playlist" && app.shownPlaylist ? (app.shownPlaylist.kind || "album") + ":" + app.shownPlaylist.name : page))
     readonly property bool live: app.cur !== null && app.context === context
-    property bool showHidden: false
+    property bool showHidden: true // greyed out, to bring them back
     readonly property var hiddenIds: isPlaylist && livePl ? (livePl.hidden || []) : []
     property string filterText: ""
     property string sortKey: "custom" // custom | title | artist | duration
@@ -40,10 +40,17 @@ Item {
         }
         return l
     }
-    onContextChanged: { filterText = ""; sortKey = "custom"; showHidden = false; }
+    onContextChanged: { filterText = ""; sortKey = "custom"; showHidden = true; Qt.callLater(suggest) }
+    Component.onCompleted: Qt.callLater(suggest)
+    function suggest() { if (isPlaylist && livePl) app.loadRecs(livePl) }
+    readonly property var album: page === "playlist" && app.shownPlaylist && app.shownPlaylist.browseId ? app.shownPlaylist : null
+    // what "Add to Your Library" keeps
+    readonly property var keep: isArtist ? {browseId: app.artist.id, title: app.artist.name, sub: "", thumb: app.artist.thumb} : album ? {browseId: album.browseId, title: album.name, sub: (album.artists || []).map(function(a) { return a.name }).join(", "), thumb: album.thumb} : null
+    readonly property bool kept: keep !== null && app.isSaved(keep.browseId)
     readonly property bool atTop: Math.abs(list.contentY - list.originY) < 1
     function toEnd() { list.positionViewAtEnd() }
     function scrollDown(px) { list.contentY = list.originY + px } // for the self-test
+    function drag(i, y) { list.dragTo(i, y); list.dropIt() }
     readonly property var baseTracks: isGrid ? [] : isArtist ? app.artist.songs : isLiked ? app.lib.liked : isSongs ? app.allSongs : isLocal ? app.localTracks : (isPlaylist ? (livePl ? (showHidden || hiddenIds.length === 0 ? livePl.tracks : livePl.tracks.filter(function(x) { return hiddenIds.indexOf(x.id) < 0 })) : []) : (app.shownPlaylist ? app.shownPlaylist.tracks : []))
     readonly property var tracks: isArtist ? baseTracks : listTools(baseTracks)
     readonly property bool pinned: livePl !== null && livePl.pinned === true
@@ -66,7 +73,7 @@ Item {
         cellWidth: available / columns; cellHeight: cellWidth + 48
         boundsBehavior: Flickable.StopAtBounds
         clip: true
-        ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+        ScrollBar.vertical: Bar { }
         model: r.isGrid ? r.app.lib.playlists.length + 1 : 0
         header: Item {
             width: grid.available; height: 72
@@ -118,6 +125,10 @@ Item {
         app: r.app
         tracks: r.tracks
         context: r.isGrid ? "" : r.context
+        plays: r.isArtist
+        plId: r.isPlaylist && r.livePl ? r.livePl.id : ""
+        movable: r.isPlaylist && r.sortKey === "custom" && r.filterText === "" && (r.showHidden || r.hiddenIds.length === 0)
+        onMoved: (from, to) => r.app.moveSong(r.livePl, from, to)
         header: heroComponent
         footer: footComponent
     }
@@ -144,9 +155,10 @@ Item {
             anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 12
             Txt { Layout.preferredWidth: 28; horizontalAlignment: Text.AlignHCenter; text: "#"; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14 }
             SortHead { Layout.fillWidth: true; key: "title"; label: Tr.t("Title") }
-            Txt { visible: parent.width + 16 > 620; Layout.preferredWidth: Math.round((parent.width + 16) * 0.28); text: Tr.t("Album"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; elide: Text.ElideRight }
+            Txt { visible: parent.width + 16 > (r.isArtist ? 480 : 700); Layout.preferredWidth: Math.round((parent.width + 16) * 0.28); text: r.isArtist ? Tr.t("Plays") : Tr.t("Album"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13; elide: Text.ElideRight }
+            Item { visible: r.isPlaylist; Layout.preferredWidth: 32 }
             Item { Layout.preferredWidth: 32 }
-            Item { Layout.preferredWidth: 44; Layout.fillHeight: true; SortHead { anchors.fill: parent; key: "duration"; icon: "schedule" } }
+            Item { Layout.preferredWidth: 44; Layout.fillHeight: true; opacity: r.isArtist ? 0 : 1; SortHead { anchors.fill: parent; key: "duration"; icon: "schedule" } }
             Item { Layout.preferredWidth: 32 }
         }
         Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.fg; opacity: 0.1 }
@@ -187,6 +199,12 @@ Item {
                     describe: function(a) { return {title: a.title, sub: a.sub.replace(/^Album\s*•\s*/, ""), thumb: a.thumb, playable: false} }
                     onOpened: a => r.app.openAlbum(a)
                 }
+                Shelf {
+                    width: parent.width
+                    title: Tr.t("Fans also like"); items: r.isArtist ? (r.app.artist.fans || []) : []
+                    describe: function(a) { return {title: a.title, sub: Tr.t("Artist"), thumb: a.thumb, round: true, playable: false} }
+                    onOpened: a => r.app.openArtist(a)
+                }
             }
         }
     }
@@ -198,13 +216,13 @@ Item {
             width: list.width - 12
             opacity: list.shownPart(0)
             readonly property real art: Math.min(220, Math.max(132, width * 0.26))
-            height: art + 40 + 96 + 36 + 8
+            height: Math.max(art, words.height) + 40 + 96 + 36 + 8
 
             Item {
                 id: artBox
-                x: 8; y: 32; width: hero.art; height: hero.art
-                Cover { visible: r.isArtist; anchors.fill: parent; radius: width / 2; source: r.isArtist ? r.app.artist.thumb : "" }
-                PlaylistArt { anchors.fill: parent; radius: 6; visible: !r.iconHero && !r.isArtist; pl: r.isPlaylist ? r.livePl : (visible ? r.app.shownPlaylist : null) }
+                x: 8; y: 32 + Math.max(0, words.height - hero.art); width: hero.art; height: hero.art
+                Cover { visible: r.isArtist || r.album !== null; anchors.fill: parent; radius: r.isArtist ? width / 2 : 6; source: r.isArtist ? r.app.artist.thumb : r.album ? r.album.thumb : "" }
+                PlaylistArt { anchors.fill: parent; radius: 6; visible: !r.iconHero && !r.isArtist && r.album === null; pl: r.isPlaylist ? r.livePl : (visible ? r.app.shownPlaylist : null) }
                 Rectangle {
                     visible: r.iconHero
                     anchors.fill: parent; radius: 6
@@ -223,6 +241,7 @@ Item {
                 MouseArea { id: ema; anchors.fill: parent; enabled: r.isPlaylist; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.openEditor(r.livePl) }
             }
             Column {
+                id: words
                 x: artBox.x + artBox.width + 24; width: hero.width - x - 8
                 anchors.bottom: artBox.bottom
                 spacing: 6
@@ -234,9 +253,10 @@ Item {
                     wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; lineHeight: 0.95
                 }
                 Txt { visible: r.desc !== ""; width: parent.width; text: r.desc; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight }
+                Artists { visible: r.album !== null && text !== ""; width: parent.width; app: r.app; song: r.album ? {id: "", artists: r.album.artists || []} : null; ink: Theme.fg; font.pixelSize: 15; font.weight: Font.DemiBold }
                 Txt {
-                    width: parent.width; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14
-                    text: [r.app.profile && (r.isPlaylist || r.isLiked) ? r.app.profile.name : "", r.baseTracks.length + " " + (r.baseTracks.length === 1 ? Tr.t("song") : Tr.t("songs")), r.totalSecs > 0 ? r.durText(r.totalSecs) : ""].filter(function(x) { return x !== "" }).join(" • ")
+                    width: parent.width; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14
+                    text: [r.isArtist ? (r.app.artist.listeners || "") : "", r.album ? ((/\b(19|20)\d\d\b/.exec(r.album.sub || "") || [""])[0]) : "", r.app.profile && (r.isPlaylist || r.isLiked) ? r.app.profile.name : "", r.baseTracks.length + " " + (r.baseTracks.length === 1 ? Tr.t("song") : Tr.t("songs")), r.totalSecs > 0 ? r.durText(r.totalSecs) : ""].filter(function(x) { return x !== "" }).join(" • ")
                 }
             }
 
@@ -246,13 +266,15 @@ Item {
                 x: 8; y: artBox.y + artBox.height + 24; spacing: 8; height: 56
                 PlayButton { width: 56; height: 56; playing: r.live && r.app.playing; enabled: r.tracks.length > 0; onClicked: r.playAll() }
                 Item { width: 4; height: 1 }
-                IconButton { anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 28; icon: "shuffle"; dot: true; active: r.app.shuffle; tip: Tr.t("Shuffle"); onClicked: { r.app.shuffle = !r.app.shuffle; if (r.app.shuffle && !r.live) r.app.playAll(r.tracks, r.context) } }
+                IconButton { anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 28; icon: r.app.shuffleIcon; dot: true; active: r.app.shuffle; tip: r.app.shuffleTip; onClicked: { r.app.cycleShuffle(); if (r.app.shuffle && !r.live) r.app.playAll(r.tracks, r.context) } }
+                PillButton { visible: r.isArtist; anchors.verticalCenter: parent.verticalCenter; text: r.kept ? Tr.t("Following") : Tr.t("Follow"); onClicked: r.app.toggleSaved(r.keep) }
+                IconButton { visible: r.album !== null; anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 28; pop: true; active: r.kept; icon: r.kept ? "check_circle" : "add_circle_outline"; tip: r.kept ? Tr.t("Remove from Your Library") : Tr.t("Add to Your Library"); onClicked: r.app.toggleSaved(r.keep) }
                 IconButton { visible: r.tracks.length > 0 && !r.isLocal; anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 28; icon: Theme.download; tip: Tr.t("Download"); onClicked: r.app.download(r.tracks) }
                 IconButton { visible: r.isArtist; anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 28; icon: Theme.radio; tip: Tr.t("Radio"); onClicked: if (r.tracks.length) r.app.startRadio(r.tracks[0]) }
-                IconButton { id: moreB; visible: r.isPlaylist; anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 28; icon: "more_horiz"; tip: Tr.t("More options"); onClicked: r.app.playlistMenuFor(r.livePl, moreB.mapToItem(null, 0, moreB.height)) }
+                IconButton { id: moreB; visible: r.isPlaylist; anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 28; icon: "more_horiz"; tip: Tr.t("More options"); onClicked: r.app.playlistMenuFor(r.livePl, r.app.under(moreB)) }
                 PillButton { visible: r.isLocal; anchors.verticalCenter: parent.verticalCenter; text: Tr.t("Add folder"); icon: "create_new_folder"; onClicked: r.app.pickFolder() }
                 PillButton { visible: r.isLocal; anchors.verticalCenter: parent.verticalCenter; text: r.app.scanning ? Tr.t("Scanning…") : Tr.t("Rescan"); icon: "refresh"; enabled: !r.app.scanning; onClicked: r.app.scanLocal() }
-                IconButton { visible: r.isPlaylist && r.hiddenIds.length > 0; anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 26; icon: r.showHidden ? "visibility_off" : "visibility"; tip: r.showHidden ? Tr.t("Hide hidden") : Tr.t("Show hidden (") + r.hiddenIds.length + ")"; onClicked: r.showHidden = !r.showHidden }
+                IconButton { visible: r.isPlaylist && r.hiddenIds.length > 0; anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 26; icon: r.showHidden ? "visibility" : "visibility_off"; tip: r.showHidden ? Tr.t("Hide hidden") : Tr.t("Show hidden (") + r.hiddenIds.length + ")"; onClicked: r.showHidden = !r.showHidden }
                 IconButton { visible: r.isPlaylist && r.dupes.length > 0; anchors.verticalCenter: parent.verticalCenter; size: 44; iconSize: 26; icon: "content_copy"; tip: Tr.t("Duplicates (") + r.dupes.length + ")"; onClicked: r.app.openDupes(r.livePl) }
             }
             Row {

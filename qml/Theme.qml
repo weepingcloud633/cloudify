@@ -14,6 +14,13 @@ QtObject {
     readonly property real sat: neutralSeed ? 0.06 : Math.min(0.85, Math.max(0.5, seed.hslSaturation))
     function tone(s, l) { return Qt.hsla(hue, s, l, 1) }
 
+    // the cover's colours in a circle (`f`: 0 to 1), clear enough to read on a dark or a light ground
+    function around(f, light) {
+        var l = swatches.length ? swatches : [seed], x = f * l.length, i = Math.floor(x) % l.length, k = x - Math.floor(x)
+        var c = mixc(Qt.color(l[i]), Qt.color(l[(i + 1) % l.length]), k)
+        return Qt.hsla(Math.max(0, c.hslHue), c.hslSaturation < 0.08 ? c.hslSaturation : Math.min(1, c.hslSaturation * 1.4 + 0.1), light ? Math.min(0.45, c.hslLightness) : Math.max(0.62, c.hslLightness), 1)
+    }
+
     property string themeId: ""
     readonly property var pal: {
         if (themeId === "") return null

@@ -25,7 +25,7 @@ Window {
         Column {
             x: 96; y: 12; width: parent.width - x - 76; spacing: 1
             Txt { width: parent.width; text: r.app.cur ? r.app.cur.title : Tr.t("Nothing playing"); elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
-            Txt { width: parent.width; text: r.app.cur ? r.app.cur.artist : ""; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
+            Txt { width: parent.width; text: r.app.cur ? r.app.artistText(r.app.cur) : ""; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
         }
         Row {
             anchors.right: parent.right; anchors.rightMargin: 6; y: 6

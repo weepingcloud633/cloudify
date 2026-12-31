@@ -9,7 +9,7 @@ fn file() -> std::path::PathBuf {
 }
 
 fn defaults() -> Value {
-    json!({"quality": "high", "dynamicColor": true, "reduceMotion": false, "autoRadio": true, "cacheLimitMB": 2048, "volume": 0.8, "graphics": "auto", "themeMode": "dark", "accent": "", "spotifyId": "", "spotifySecret": "", "themeId": "", "recent": [], "eq": [0, 0, 0, 0, 0, 0], "eqPreset": "Flat", "localFolders": [], "autoUpdate": true, "closeToTray": true, "autostart": false, "speed": 1.0, "pitch": 0, "normalize": false, "crossfade": 0, "preamp": 0, "outputDevice": "", "eqCustom": [], "offline": false, "discordAppId": "", "discordPresence": false, "searchHistory": [], "language": "auto", "rightPanel": "now", "layout": "spotify", "classicPanel": "", "libraryCompact": false, "plugins": false, "window": {}})
+    json!({"quality": "high", "dynamicColor": true, "reduceMotion": false, "autoRadio": true, "cacheLimitMB": 2048, "volume": 0.8, "graphics": "auto", "themeMode": "dark", "accent": "", "spotifyId": "", "spotifySecret": "", "themeId": "", "recent": [], "eq": [0, 0, 0, 0, 0, 0], "eqPreset": "Flat", "localFolders": [], "autoUpdate": true, "closeToTray": true, "autostart": false, "speed": 1.0, "pitch": 0, "normalize": false, "crossfade": 0, "preamp": 0, "outputDevice": "", "eqCustom": [], "offline": false, "discordAppId": "", "discordPresence": false, "searchHistory": [], "language": "auto", "rightPanel": "now", "layout": "spotify", "classicPanel": "", "libraryCompact": false, "plugins": false, "window": {}, "immShape": "wavy", "immTheme": "liquid", "immLayout": "center", "immBars": "bars", "lyricsSize": 1.0})
 }
 
 fn load() -> Value {
@@ -119,6 +119,12 @@ pub fn patch(p: &Value) -> Value {
     if let Some(a) = cur["recent"].as_array_mut() {
         a.truncate(24);
     }
+    for (k, known) in [("immShape", &["wavy", "circle", "rounded"][..]), ("immTheme", &["liquid", "cover", "aurora", "duotone", "sunset", "ink", "paper", "vinyl"]), ("immLayout", &["center", "split", "lyrics", "poster"]), ("immBars", &["bars", "line", "dots", "off"])] {
+        if !known.contains(&cur[k].as_str().unwrap_or("")) {
+            cur[k] = json!(known[0]);
+        }
+    }
+    cur["lyricsSize"] = json!(cur["lyricsSize"].as_f64().unwrap_or(1.0).clamp(0.7, 1.6));
     let mb = cur["cacheLimitMB"].as_i64().unwrap_or(2048).clamp(256, 51200);
     cur["cacheLimitMB"] = json!(mb);
     store(cur);
@@ -142,11 +148,11 @@ mod tests {
     #[test]
     fn patch_checks_types_and_ranges() {
         let _one = ONE.lock().unwrap();
-        let _ = patch(&json!({"quality": "low", "cacheLimitMB": 99999999, "bogus": 1, "autoRadio": "yes"}));
+        let _ = patch(&json!({"quality": "low", "cacheLimitMB": 99999999, "bogus": 1, "autoRadio": "yes", "immTheme": "x"}));
         let s = get();
         assert_eq!(s["quality"], "low");
         assert_eq!(s["cacheLimitMB"], 51200);
-        assert!(s.get("bogus").is_none());
+        assert!(s.get("bogus").is_none() && s["immTheme"] == "liquid");
         assert_eq!(s["autoRadio"], true);
         let _ = patch(&json!({"quality": "high", "cacheLimitMB": 2048}));
     }

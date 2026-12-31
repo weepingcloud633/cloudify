@@ -18,6 +18,9 @@ const KEYS: &[(&str, u32, u32)] = &[
 
 /// Failures go to stderr: another program may own a key.
 pub fn start(on_key: impl Fn(&'static str) + Send + 'static) {
+    if crate::silent() {
+        return;
+    }
     std::thread::spawn(move || unsafe {
         for (i, (name, mods, vk)) in KEYS.iter().enumerate() {
             if RegisterHotKey(std::ptr::null_mut(), i as i32 + 1, mods | MOD_NOREPEAT, *vk) == 0 {

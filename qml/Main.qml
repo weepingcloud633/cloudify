@@ -77,7 +77,7 @@ ApplicationWindow {
         pluginTold = id
         if (cur && settings.plugins === true) backend.pluginTrack(JSON.stringify(cur))
     }
-    function openPluginMenu(pos) { pluginMenu.at = pos; pluginMenu.open() }
+    function openPluginMenu(pos) { pluginMenu.popup(pos) }
     property var newPlugin: null
     function pickPlugin() { fd.active = true; fd.item.pickPlugin() }
     function offerPlugin(path) {
@@ -151,7 +151,8 @@ ApplicationWindow {
     }
     property real volume: 0.8
     property bool immersive: false
-    property bool settingsSeen: false
+    readonly property var searchView: searchL.item
+    readonly property var tracksPage: tracksL.item
     property var lyr: ({vid: "", state: "idle", synced: false, lines: []})
     property var profiles: []
     property var profile: null
@@ -159,11 +160,16 @@ ApplicationWindow {
     property var bands: []
     property vector4d energy: Qt.vector4d(0.1, 0.08, 0.07, 0.09)
     readonly property int lyrIdx: {
-        var p = (immersive ? rawPosition : position) + 200, L = lyr.lines
+        var p = (immersive ? rawPosition : position) + 200 + (lyr.offset || 0), L = lyr.lines
         if (!lyr.synced || !L.length || p < L[0].t) return -1
         var lo = 0, hi = L.length - 1
         while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (L[mid].t <= p) lo = mid; else hi = mid - 1 }
         return lo
+    }
+    function shiftLyrics(ms) {
+        if (lyr.state !== "ready" || !lyr.synced) return
+        var o = Math.max(-20000, Math.min(20000, (lyr.offset || 0) + ms))
+        backend.lyricsOffset(lyr.vid, o); lyr = Object.assign({}, lyr, {offset: o})
     }
     readonly property var cur: qi >= 0 && qi < queue.length ? queue[qi] : null
     readonly property var audio: eng.item
@@ -201,6 +207,8 @@ ApplicationWindow {
     onImmersiveChanged: {
         if (!immersive && nativeFull) setFull(false)
         if (immersive) revealShape = revealShapes[Math.floor(Math.random() * revealShapes.length)]
+        tidyT.restart()
+        if (immersive) seeT.restart(); else { seeT.stop(); backend.visualize(""); bands = [] }
         openMotion.stop(); closeMotion.stop()
         revealSpinStart = revealSpin % (2 * Math.PI); revealSpin = revealSpinStart
         if (immersive) openMotion.start(); else closeMotion.start()
@@ -230,7 +238,7 @@ ApplicationWindow {
             NumberAnimation { target: win; property: "revealSpin"; to: win.revealSpinStart + 1.4; duration: win.mo(520); easing.type: Easing.OutCubic }
         }
         PropertyAction { target: win; property: "immReveal"; value: 0 }
-        ScriptAction { script: backend.trimMemory() }
+        ScriptAction { script: { gc(); backend.trimMemory() } }
     }
     // back and forward
     property var navBack: []
@@ -254,12 +262,12 @@ ApplicationWindow {
         while (f.length && !n) { n = f.pop(); if (!navOk(n)) n = null }
         navFwd = f; if (n) { navBack = b; navTo(n) }
     }
-    onShownPlaylistChanged: { Qt.callLater(navNote); searchToAdd("") }
+    onShownPlaylistChanged: { Qt.callLater(navNote); searchToAdd(""); recItems = [] }
     onArtistChanged: Qt.callLater(navNote)
-    onPageChanged: { Qt.callLater(navNote); if (page === "settings") settingsSeen = true; if (page === "releases" && releases.length === 0) loadReleases(false); if (page === "local" && !localSeen) { localSeen = true; scanLocal() } }
+    onPageChanged: { Qt.callLater(navNote); if (page === "releases" && releases.length === 0) loadReleases(false); if (page === "local" && !localSeen) { localSeen = true; scanLocal() } }
     onVisibilityChanged: (v) => {
         Theme.windowActive = v !== Window.Minimized && v !== Window.Hidden
-        if (!Theme.windowActive) backend.trimMemory()
+        if (!Theme.windowActive) { gc(); backend.trimMemory() }
         // the window came back, for example from the taskbar
         if (v === Window.Windowed || v === Window.Maximized) { wasMax = v === Window.Maximized; if (mini) closeMini(); moved() }
     }
@@ -294,18 +302,30 @@ ApplicationWindow {
             if (!canPlay(t0)) { note = Tr.t("Offline: this song is not downloaded"); return }
             tracks = tracks.filter(canPlay); i = tracks.indexOf(t0)
         }
+        var hid = hiddenIn(from), first = tracks[i]
+        tracks = tracks.filter(function(t) { return t === first || !hid[t.id] }); i = tracks.indexOf(first)
+        if (cur) keepPast([cur])
         context = from || ""
         order = tracks
         if (shuffle) { queue = [tracks[i]].concat(shuffled(tracks.filter(function(x, k) { return k !== i }))); qi = 0 }
         else { queue = tracks; qi = i }
         startCurrent()
+        if (shuffle && smart) sprinkle()
+    }
+    function hiddenIn(from) {
+        var o = {}, pl = (from || "").indexOf("playlist:") === 0 ? lib.playlists.filter(function(p) { return p.id === from.substring(9) })[0] : null
+        if (pl) (pl.hidden || []).forEach(function(id) { o[id] = true })
+        return o
     }
     function playAll(tracks, from) {
-        var ok = tracks.filter(canPlay)
-        if (ok.length === 0) { if (tracks.length) note = Tr.t("Offline: this song is not downloaded"); return }
+        var hid = hiddenIn(from), ok = tracks.filter(function(t) { return canPlay(t) && !hid[t.id] })
+        if (ok.length === 0) { if (tracks.length) note = settings.offline === true ? Tr.t("Offline: this song is not downloaded") : Tr.t("Every song here is hidden"); return }
         playList(ok, shuffle ? Math.floor(Math.random() * ok.length) : 0, from)
     }
     function jumpTo(i) { if (i >= 0 && i < queue.length) { qi = i; startCurrent() } }
+    // songs played before this queue, newest last
+    property var past: []
+    function keepPast(l) { past = past.concat(l).slice(-50) }
     // shuffle: the queue itself is mixed
     property var order: [] // before mixing
     function shuffled(a) {
@@ -313,10 +333,26 @@ ApplicationWindow {
         for (var i = l.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)), x = l[i]; l[i] = l[j]; l[j] = x }
         return l
     }
+    // off, shuffle, smart shuffle: a recommended song after every third
+    property bool smart: false
+    readonly property string shuffleIcon: shuffle && smart ? "shuffle_on" : "shuffle"
+    readonly property string shuffleTip: !shuffle ? Tr.t("Shuffle") : smart ? Tr.t("Smart shuffle is on") : Tr.t("Shuffle is on")
+    function cycleShuffle() {
+        if (!shuffle) shuffle = true
+        else if (!smart && settings.offline !== true && cur && cur.id.indexOf("local:") !== 0) { smart = true; sprinkle(); note = Tr.t("Smart shuffle: recommended songs mixed in") }
+        else { smart = false; shuffle = false }
+    }
+    function sprinkle() { if (cur && cur.id.indexOf("local:") !== 0 && settings.offline !== true) askRadio(cur.id, "smart") }
+    // why a radio was asked for: play | skip | more | smart
+    property var radioFor: ({})
+    function askRadio(vid, why) {
+        var was = radioFor[vid], o = Object.assign({}, radioFor); o[vid] = why; radioFor = o
+        if (!was) backend.radio(vid)
+    }
     onShuffleChanged: {
         if (!cur) return
         if (shuffle) {
-            order = queue
+            keepPast(queue.slice(0, qi)); order = queue
             queue = [cur].concat(shuffled(queue.filter(function(x, k) { return k !== qi }))); qi = 0
             return
         }
@@ -327,7 +363,7 @@ ApplicationWindow {
         var back = order.filter(function(x) { return inQ[x.id] })
         var at = back.findIndex(function(x) { return x.id === here.id })
         if (at < 0) { back.unshift(here); at = 0 }
-        var added = queue.filter(function(x, k) { return k > qi && !was[x.id] })
+        var added = queue.filter(function(x, k) { return k > qi && !was[x.id] && !x.rec })
         queue = back.slice(0, at + 1).concat(added, back.slice(at + 1)); qi = at
     }
     // queue
@@ -338,6 +374,11 @@ ApplicationWindow {
     function enqueue(t) {
         if (!cur) { playList([t], 0); return }
         queue = queue.concat([t]); note = Tr.t("Added to queue")
+    }
+    function enqueueAll(l) {
+        l = l.filter(canPlay)
+        if (!cur) { playAll(l); return }
+        queue = queue.concat(l); note = Tr.t("Added to queue")
     }
     function removeFromQueue(i) {
         if (i === qi || i < 0 || i >= queue.length) return
@@ -368,14 +409,16 @@ ApplicationWindow {
     function toggleHide(plId, t) {
         var on = !isHidden(plId, t.id)
         backend.hideInPlaylist(plId, t.id, on); reload()
+        if (on && context === "playlist:" + plId) {
+            queue = queue.filter(function(x, i) { return i <= qi || x.id !== t.id })
+            if (cur && cur.id === t.id) next()
+        }
         note = on ? Tr.t("Hidden in this playlist") : Tr.t("Showing again")
     }
     function clearFlags(kind) { backend.setFlag(kind, "", false); reload(); note = Tr.t("Cleared") }
     function openSleep() { sleepMenu.open() }
-    function songMenuFor(t, pos) { songMenu.track = t; songMenu.at = pos || null; songMenu.open() }
-    // at the pointer, inside the window; else centred
-    function menuX(m) { return Math.round(m.at ? Math.max(8, Math.min(m.at.x, win.width - m.width - 8)) : (win.width - m.width) / 2) }
-    function menuY(m) { return Math.round(m.at ? Math.max(8, Math.min(m.at.y, win.height - m.height - 8)) : (win.height - m.height) / 2) }
+    function songMenuFor(t, pos) { songMenu.track = t; songMenu.popup(pos) }
+    function under(item) { var p = item.mapToItem(null, 0, 0); return {x: p.x, y: p.y - 4, x2: p.x + item.width, y2: p.y + item.height + 4} }
     property string wantPanel: ""
     function openPanel(p) { if (immersive && imm.item) imm.item.swapPanel(p); else { wantPanel = p; immersive = true } }
     // equalizer
@@ -411,6 +454,29 @@ ApplicationWindow {
     property bool mixBusy: false
     function remix(force) { mixBusy = true; backend.makeMixes(force) }
     Timer { running: !win.autotest && !win.playOnly; interval: 2500; onTriggered: win.remix(false) }
+    property var repeatMix: null
+    readonly property var madeFor: (repeatMix ? [repeatMix] : []).concat(mixes)
+    function loadOnRepeat() { var l = JSON.parse(backend.onRepeat()); repeatMix = l.length < 5 ? null : {name: Tr.t("On repeat"), desc: Tr.t("What you play the most this month"), tracks: l} }
+    function repairSongs() { if (settings.offline !== true) backend.repairSongs(JSON.stringify(recent.concat(queue).filter(function(t) { return !t.artists }).map(function(t) { return t.id }))) }
+    Timer { running: !win.autotest && !win.playOnly; interval: 3500; onTriggered: { win.loadOnRepeat(); win.repairSongs() } }
+    // songs that fit a playlist
+    property string recSeed: ""
+    property var recItems: []
+    function loadRecs(pl) {
+        recItems = []
+        var l = pl.tracks.filter(function(t) { return t.id.indexOf("local:") !== 0 })
+        if (l.length === 0 || settings.offline === true) return
+        recSeed = l[Math.floor(Math.random() * l.length)].id; backend.similar(recSeed)
+    }
+    property var creditsOf: null
+    function openCredits(s) { creditsOf = {song: s, busy: true, parts: []}; creditsSheet.open(); backend.credits(s.id) }
+    function copyText(s, said) { clip.text = s; clip.selectAll(); clip.copy(); note = said }
+    function copyLink(s) { copyText("https://music.youtube.com/watch?v=" + s.id, Tr.t("Link copied")) }
+    // followed artists and saved albums
+    function isSaved(id) { return (lib.saved || []).some(function(x) { return x.browseId === id }) }
+    function toggleSaved(x) { var on = backend.toggleSaved(JSON.stringify(x)); reload(); note = on ? Tr.t("Added to Your Library") : Tr.t("Removed from Your Library") }
+    function openSaved(x) { if (x.browseId.indexOf("UC") === 0) openArtist(x); else openAlbum(x) }
+    function moveSong(pl, from, to) { backend.moveInPlaylist(pl.id, from, to); reload() }
     function openMix(m) { openPlaylist({id: "", temp: true, kind: "mix", name: m.name, desc: m.desc || "", tracks: m.tracks}) }
     // recently played
     property var recent: []
@@ -443,18 +509,31 @@ ApplicationWindow {
             if (win.sleepLeft <= 0) { sleepAnim.stop(); if (win.audio) win.audio.pause(); win.sleepEnd = 0; win.sleepFade = 1; win.note = Tr.t("Sleep timer: paused") }
         }
     }
-    function startCurrent() {
+    // `keep`: go on where the last session stopped
+    function startCurrent(keep) {
         if (qi < 0 || qi >= queue.length) return
-        logListen(); listenTrack = queue[qi]
-        pushRecent(queue[qi])
+        if (keep !== true) resumeAt = 0
         note = ""; loading = true
         if (audio) audio.stop()
-        backend.play(queue[qi].id)
+        songChanged()
+        // skipping fast: only the song you stop at is fetched
+        var now = Date.now(), fast = now - startedAt < 500
+        startedAt = now
+        if (fast) startT.restart(); else { startT.stop(); fetchSong() }
+    }
+    property real startedAt: 0
+    // a while after a page, a song or the immersive player changed, what they left behind goes back to Windows
+    function tidyUp() { gc(); backend.trimMemory() }
+    Timer { id: tidyT; interval: 12000; onTriggered: win.tidyUp() }
+    Timer { id: startT; interval: 350; onTriggered: win.fetchSong() }
+    function fetchSong() { if (!cur) return; backend.play(cur.id); fetchWords() }
+    function fetchWords() { backend.lyrics(JSON.stringify(cur)) }
+    function songChanged() {
+        logListen(); listenTrack = queue[qi]
+        pushRecent(queue[qi])
         backend.palette(queue[qi].thumb)
         lyr = {vid: queue[qi].id, state: "loading", synced: false, lines: []}
-        backend.lyrics(JSON.stringify(queue[qi]))
         saveSession()
-        scheduleNext()
     }
     property int nextQi: -1
     // `auto`: the song ended by itself; Next skips even a repeating song
@@ -468,6 +547,8 @@ ApplicationWindow {
         nextQi = sleepAtSongEnd ? -1 : pickNext(true)
         if (nextQi >= 0) backend.prefetch(queue[nextQi].id)
         if (eng.item) eng.item.preload(nextQi >= 0 ? queue[nextQi].id : "")
+        // the radio is fetched before the last song ends, so Next has somewhere to go
+        if (nextQi < 0 && eng.item && cur && repeat === 0 && !sleepAtSongEnd && settings.autoRadio && settings.offline !== true && cur.id.indexOf("local:") !== 0) askRadio(cur.id, radioFor[cur.id] || "more")
     }
     onRepeatChanged: scheduleNext()
     onQueueChanged: Qt.callLater(scheduleNext)
@@ -478,13 +559,8 @@ ApplicationWindow {
         // the queue was edited since: find the song again
         if (at < 0) for (var k = 0; k < queue.length; k++) if (queue[k].id === vid) { at = k; break }
         if (at < 0) return
-        logListen()
-        qi = at; loading = false; listenTrack = queue[qi]
-        pushRecent(queue[qi])
-        backend.palette(queue[qi].thumb)
-        lyr = {vid: queue[qi].id, state: "loading", synced: false, lines: []}
-        backend.lyrics(JSON.stringify(queue[qi]))
-        saveSession()
+        qi = at; loading = false; resumeAt = 0
+        songChanged(); fetchWords()
         // set after the engine took its next song
         if (sleepAtSongEnd) { audio.pause(); sleepAtSongEnd = false; note = Tr.t("Sleep timer: stopped") }
         scheduleNext()
@@ -495,7 +571,7 @@ ApplicationWindow {
         var n = pickNext(true)
         if (n >= 0) jumpTo(n)
         else if (repeat > 0) { seek(0); audio.play() }
-        else if (settings.autoRadio && cur) startRadio(cur)
+        else if (settings.autoRadio && cur) skipToRadio()
     }
     property real resumeAt: 0
     function saveSession() {
@@ -517,16 +593,37 @@ ApplicationWindow {
     function showWindow() { if (wasMax) showMaximized(); else showNormal(); raise(); requestActivate() }
     function quitApp() { quitting = true; logListen(); saveSession(); if (audio) audio.stop(); Qt.quit() }
     function download(tracks) { if (tracks.length) { note = Tr.t("Downloading…"); backend.downloadTracks(JSON.stringify(tracks)) } }
-    function toggle() { if (!cur) return; if (!audio) { startCurrent(); return } playing ? audio.pause() : audio.play() }
-    function seek(ms) { if (audio) audio.seekTo(ms) }
+    function toggle() { if (!cur) return; if (!audio) { startCurrent(true); return } playing ? audio.pause() : audio.play() }
+    function seek(ms) { if (audio && !loading) audio.seekTo(ms); else resumeAt = ms }
     function next() {
         var n = pickNext(false)
         if (n >= 0) jumpTo(n)
-        else if (settings.autoRadio && cur) startRadio(cur)
+        else if (repeat > 0) seek(0)
+        else if (settings.autoRadio && cur) skipToRadio()
+        else note = Tr.t("Nothing else in the queue")
     }
+    function skipToRadio() {
+        if (cur.id.indexOf("local:") === 0 || settings.offline === true) { note = Tr.t("Nothing else in the queue"); return }
+        note = Tr.t("Finding the next song…"); askRadio(cur.id, "skip")
+    }
+    property bool timeLeft: false // the end of the bar: length or time left
+    readonly property string endText: timeLeft ? "-" + fmt(Math.max(0, duration - position) / 1000) : fmt(duration / 1000)
+    function openKeys() { keysSheet.open() }
+    property int fails: 0
+    Timer { id: failT; interval: 1500; onTriggered: if (!win.playing && !win.loading) win.jumpTo(win.pickNext(false)) }
     property real loudness: 0.8 // where unmuting returns to
     function toggleMute() { if (volume > 0.01) { loudness = volume; volume = 0 } else volume = Math.max(0.05, loudness) }
-    function prev() { if (position > 3000) seek(0); else if (qi > 0) { qi--; startCurrent() } }
+    function prev() {
+        if (!cur) return
+        if (position > 3000) { seek(0); return }
+        for (var k = qi - 1; k >= 0; k--) if (canPlay(queue[k])) { jumpTo(k); return }
+        var l = past.slice(), t = null
+        while (l.length && !t) { t = l.pop(); if (t.id === cur.id || !canPlay(t)) t = null }
+        past = l
+        if (!t) { seek(0); return }
+        queue = [t].concat(queue); order = [t].concat(order); qi = 0
+        startCurrent()
+    }
 
     readonly property var api: backend
     property var settings: ({quality: "high", autoRadio: true, dynamicColor: true, reduceMotion: false, cacheLimitMB: 2048, volume: 0.8})
@@ -566,16 +663,18 @@ ApplicationWindow {
     function runSearch(q) { page = "search"; searchQuery = q; suggestions = []; if (q !== "") { rememberSearch(q); searchAll(q) } }
     function clearSearch() { searchQuery = ""; found = null; searching = false; suggestions = [] }
     function searchAll(q) { found = null; if (settings.offline === true) { note = Tr.t("You are in offline mode"); return } searching = true; backend.searchAll(q) }
-    function openAlbum(a) { note = Tr.t("Opening album…"); backend.albumTracks(a.browseId, a.title, a.sub.replace(/^Album\s*•\s*/, "").split(" • ")[0], a.thumb) }
+    property string albumWanted: ""
+    function openAlbum(a) { immersive = false; albumWanted = a.browseId; note = Tr.t("Opening album…"); backend.albumTracks(a.browseId, a.title, a.thumb) }
+    function goToAlbum(s) { if (s && s.albumId) openAlbum({browseId: s.albumId, title: s.album, thumb: s.thumb}) }
     function playSpotify(t) { note = Tr.t("Finding it on YouTube Music…"); backend.matchTrack(JSON.stringify(t)) }
     function startRadio(t) {
         if (!t) return
         if (t.id.indexOf("local:") === 0) { note = Tr.t("Radio needs a song from YouTube Music"); return }
-        note = Tr.t("Starting radio…"); backend.radio(t.id)
+        note = Tr.t("Starting radio…"); askRadio(t.id, "play")
     }
     function enterProfile(p, pin) {
         if (!backend.selectProfile(p.id, pin)) return false
-        profile = p; reload(); if (audio) audio.stop(); qi = -1; queue = []; order = []; context = ""; loading = false; resumeAt = 0; page = "home"; shownPlaylist = null; gate = false; navBack = []; navFwd = []; navHere = {page: "home", pl: null, artist: null}
+        profile = p; reload(); repairSongs(); if (audio) audio.stop(); qi = -1; queue = []; order = []; past = []; context = ""; loading = false; startT.stop(); resumeAt = 0; page = "home"; shownPlaylist = null; gate = false; navBack = []; navFwd = []; navHere = {page: "home", pl: null, artist: null}
         return true
     }
     function saveProfile(name, color) { profile = JSON.parse(backend.saveProfile(name, color)) }
@@ -625,7 +724,15 @@ ApplicationWindow {
             win.energy = Qt.vector4d(avg(0, 5), avg(5, 11), avg(11, 17), avg(17, 32))
         }
     }
-    onCurChanged: { Qt.callLater(tellPlugins); if (!autotest) backend.trayTip(cur ? cur.title + " - " + cur.artist : "Cloudify"); presenceT.restart() }
+    Timer { id: seeT; interval: 500; onTriggered: backend.visualize(win.immersive && win.cur ? win.cur.id : "") }
+    property string seenId: ""
+    onCurChanged: {
+        var id = cur ? cur.id : ""
+        if (id === seenId) return // only its details changed
+        seenId = id; if (immersive) seeT.restart()
+        tidyT.restart()
+        Qt.callLater(tellPlugins); if (!autotest) backend.trayTip(cur ? cur.title + " - " + cur.artist : "Cloudify"); presenceT.restart()
+    }
     onNoteChanged: if (note !== "") noteTimer.restart()
     Timer { id: noteTimer; interval: 4000; onTriggered: win.note = "" }
 
@@ -636,24 +743,67 @@ ApplicationWindow {
             if (r.q === addQuery && addQuery !== "") { if (r.ok) addFound = r.items.slice(0, 10); else note = r.error; return }
             if (r.ok) { results = r.items; for (var i = 0; i < Math.min(3, r.items.length); i++) backend.prefetch(r.items[i].id) } else note = r.error
         }
-        onPlayReady: vid => { if (cur && cur.id === vid) { eng.active = true; eng.item.load(vid); loading = false; scheduleNext(); if (resumeAt > 0) { eng.item.seekTo(resumeAt); resumeAt = 0 } } }
-        onPlayFailed: (vid, message) => { if (cur && cur.id === vid) { loading = false; note = message } }
+        onPlayReady: vid => { if (cur && cur.id === vid && loading) { fails = 0; eng.active = true; eng.item.load(vid); loading = false; scheduleNext(); if (resumeAt > 0) { eng.item.seekTo(resumeAt); resumeAt = 0 } } }
+        // a song that cannot play is passed over, but not a whole queue of them
+        onPlayFailed: (vid, message) => { if (cur && cur.id === vid) { loading = false; note = message; if (++fails < 4 && pickNext(false) > qi) failT.restart() } }
         onSearchedAll: (query, json) => { if (query !== searchQuery) return; searching = false; found = JSON.parse(json); var s = found.songs; for (var i = 0; i < Math.min(3, s.length); i++) backend.prefetch(s[i].id) }
-        onAlbumReady: json => { var r = JSON.parse(json); note = ""; if (!r.ok) { note = r.error; return } shownPlaylist = {id: "", temp: true, kind: "album", name: r.title, tracks: r.tracks}; page = "playlist" }
+        onAlbumReady: json => {
+            var r = JSON.parse(json)
+            if (r.id !== albumWanted) return
+            note = ""
+            if (!r.ok) { note = r.error; return }
+            openPlaylist({id: "", temp: true, kind: "album", browseId: r.id, name: r.album.title, sub: r.album.sub, artists: r.album.artists, thumb: r.album.thumb, tracks: r.album.tracks})
+        }
+        onSongInfo: json => {
+            var by = {};
+            [].concat(JSON.parse(json)).forEach(function(s) { by[s.id] = s })
+            function better(x) {
+                var s = by[x.id]
+                if (!s) return x
+                var o = Object.assign({}, x, {artists: s.artists, albumId: s.albumId})
+                if (s.artist) o.artist = s.artist
+                if (s.album || /^\d{4}$/.test(x.album || "")) o.album = s.album
+                return o
+            }
+            function fix(l) { return l.some(function(x) { return by[x.id] !== undefined }) ? l.map(better) : l }
+            queue = fix(queue); order = fix(order); recent = fix(recent); reload()
+            if (!autotest && !playOnly) backend.saveSettings(JSON.stringify({recent: recent}))
+        }
+        onCreditsReady: (vid, json) => { if (creditsOf && creditsOf.song.id === vid) creditsOf = {song: creditsOf.song, busy: false, parts: JSON.parse(json).parts} }
         onMatched: json => { var r = JSON.parse(json); if (r.ok) { note = ""; playList([r.track], 0) } else note = r.error }
         onRadioReady: (vid, json) => {
-            var r = JSON.parse(json)
-            if (!r.ok || r.items.length === 0) { note = r.error || Tr.t("No radio for this song"); return }
-            var items = r.items.filter(function(t) { return !isDisliked(t.id) })
-            if (items.length === 0) { note = Tr.t("No radio for this song"); return }
-            if (cur && cur.id === items[0].id) { order = items; qi = 0; queue = items; context = "radio:" + Tr.t("Radio"); if (!playing && audio && !loading) next() }
-            else playList(items, 0, "radio:" + Tr.t("Radio"))
-            note = Tr.t("Radio")
+            var r = JSON.parse(json), why = radioFor[vid] || "play", o = Object.assign({}, radioFor)
+            delete o[vid]; radioFor = o
+            var here = cur !== null && cur.id === vid
+            if (why !== "play" && !here) return // moved on meanwhile
+            var items = r.ok ? r.items.filter(function(t) { return !isDisliked(t.id) }) : []
+            if (why === "play") {
+                if (items.length === 0) { note = r.error || Tr.t("No radio for this song"); return }
+                if (cur && cur.id === items[0].id) { keepPast(queue.slice(0, qi)); order = items; qi = 0; queue = items; context = "radio:" + Tr.t("Radio"); if (!playing && !loading) toggle() }
+                else playList(items, 0, "radio:" + Tr.t("Radio"))
+                note = Tr.t("Radio")
+                return
+            }
+            // no song twice, and not this one again under another name
+            var seen = {}
+            queue.concat(past.slice(-20)).forEach(function(t) { seen[t.id] = seen[dupKey(t)] = true })
+            items = items.filter(function(t) { var k = dupKey(t); if (seen[t.id] || seen[k]) return false; seen[k] = true; return true })
+            if (why === "smart") {
+                if (!smart || !shuffle) return
+                var q = queue.slice(0, qi + 1), rest = queue.slice(qi + 1).filter(function(t) { return !t.rec })
+                rest.forEach(function(t, i) { q.push(t); if (i % 3 === 2 && items.length) q.push(Object.assign({}, items.shift(), {rec: true})) })
+                queue = q
+                return
+            }
+            if (items.length === 0) { if (why === "skip") note = r.error || Tr.t("No radio for this song"); return }
+            var at = qi + 1
+            queue = queue.concat(items); order = order.concat(items)
+            if (why === "skip") jumpTo(at)
         }
         onLyricsReady: (vid, json) => {
             if (!cur || cur.id !== vid) return
             var r = JSON.parse(json)
-            lyr = {vid: vid, state: r.lines.length ? "ready" : "none", synced: r.synced, lines: r.lines}
+            lyr = {vid: vid, state: r.lines.length ? "ready" : "none", synced: r.synced, lines: r.lines, source: r.source || "", offset: r.offset || 0}
         }
         onHotkey: action => {
             if (action === "playpause") toggle()
@@ -685,7 +835,7 @@ ApplicationWindow {
             if (r.ok) { if (backend.launchInstaller()) Qt.quit(); else updateMsg = Tr.t("Could not start the installer") }
             else updateMsg = r.error
         }
-        onSimilarReady: (vid, json) => { var r = JSON.parse(json); similarItems = r.items.filter(function(t) { return t.id !== vid && !isDisliked(t.id) }).slice(0, 14) }
+        onSimilarReady: (vid, json) => { var r = JSON.parse(json); if (vid === recSeed) { recSeed = ""; recItems = r.items.filter(function(t) { return !isDisliked(t.id) }); return } similarItems = r.items.filter(function(t) { return t.id !== vid && !isDisliked(t.id) }).slice(0, 14) }
         onArtistReady: json => { var r = JSON.parse(json); note = ""; if (!r.ok) { note = r.error; return } artist = r.artist; page = "artist" }
         onSuggestionsReady: (q, json) => { suggestions = JSON.parse(json); suggestionsFor = q }
         onReleasesReady: json => { var r = JSON.parse(json); releasesBusy = false; if (r.ok) releases = r.items; else releasesNote = r.error; if (autotest) console.log("AUTOTEST releases ok=" + r.ok + " n=" + releases.length + " first=" + (releases.length ? releases[0].title + " / " + releases[0].sub : releasesNote)) }
@@ -749,7 +899,8 @@ ApplicationWindow {
 
         readonly property real bodyH: win.classic ? height - 12 : height - 80
         readonly property real panelW: Math.max(280, Math.min(360, win.width * 0.24))
-        readonly property real rightW: win.panel !== "" ? panelW : 0
+        readonly property bool alone: win.page === "settings" // settings take the whole window
+        readonly property real rightW: win.panel !== "" && !alone ? panelW : 0
         // narrow windows fold the library
         readonly property bool tight: win.width - rightW < 860
         readonly property bool folded: tight || win.settings.libraryCompact === true
@@ -758,7 +909,8 @@ ApplicationWindow {
             id: side
             active: win.layoutReady
             x: win.classic ? 0 : 8; height: shell.bodyH
-            width: win.classic ? (win.width - shell.rightW < 740 ? 72 : 276) : (shell.folded ? 72 : 300)
+            visible: width > 0
+            width: shell.alone ? 0 : win.classic ? (win.width - shell.rightW < 740 ? 72 : 276) : (shell.folded ? 72 : 300)
             clip: true
             Behavior on width { enabled: Theme.motion; NumberAnimation { duration: Theme.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
             sourceComponent: win.classic ? sideBar : library
@@ -768,32 +920,34 @@ ApplicationWindow {
 
         Rectangle {
             id: card
-            x: side.x + side.width + 8
-            width: right.x - 8 - x
+            x: shell.alone ? 8 : side.x + side.width + 8
+            width: rightP.x - 8 - x
             height: shell.bodyH
             radius: Theme.cardRadius
             color: Theme.surface
             clip: true
 
             // hidden pages draw nothing
-            component Page: Item {
-                property bool active: false
+            component Page: Loader {
+                id: pg
+                property bool on: false
                 anchors.fill: parent
-                opacity: active ? 1 : 0
+                active: false
+                onOnChanged: if (on) active = true
+                Component.onCompleted: if (on) active = true
+                Timer { running: !pg.on && pg.active; interval: 8000; onTriggered: { pg.active = false; tidyT.restart() } }
+                opacity: on ? 1 : 0
                 visible: opacity > 0.01
-                enabled: active
-                transform: Translate { y: active || !Theme.motion ? 0 : 14; Behavior on y { NumberAnimation { duration: 240; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-                Behavior on opacity { NumberAnimation { duration: active ? 240 : 120; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
+                enabled: on
+                transform: Translate { y: pg.on || !Theme.motion ? 0 : 12; Behavior on y { NumberAnimation { duration: Theme.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
+                Behavior on opacity { NumberAnimation { duration: pg.on ? Theme.normal : 100; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
             }
-            Page { active: win.page === "home"; Loader { anchors.fill: parent; active: win.layoutReady; sourceComponent: win.classic ? homeClassic : homeSpotify; Component { id: homeClassic; HomeClassic { app: win } } Component { id: homeSpotify; HomeView { app: win } } } }
-            Page { active: win.page === "search"; SearchView { id: searchView; anchors.fill: parent; app: win } }
-            Page { active: win.page === "stats"; Loader { anchors.fill: parent; active: win.page === "stats"; sourceComponent: Component { StatsView { app: win } } } }
-            Page { active: win.page !== "home" && win.page !== "settings" && win.page !== "search" && win.page !== "stats" && win.page !== "releases"; TracksPage { id: tracksPage; anchors.fill: parent; app: win } }
-            Page { active: win.page === "releases"; Loader { anchors.fill: parent; active: win.page === "releases"; sourceComponent: Component { ReleasesPage { app: win } } } }
-            Page {
-                active: win.page === "settings"
-                Loader { anchors.fill: parent; id: settingsL; active: win.settingsSeen; sourceComponent: Component { SettingsView { app: win } } }
-            }
+            Page { on: win.page === "home" && win.layoutReady; sourceComponent: win.classic ? homeClassic : homeSpotify; Component { id: homeClassic; HomeClassic { app: win } } Component { id: homeSpotify; HomeView { app: win } } }
+            Page { id: searchL; on: win.page === "search"; sourceComponent: Component { SearchView { app: win } } }
+            Page { on: win.page === "stats"; sourceComponent: Component { StatsView { app: win } } }
+            Page { id: tracksL; on: ["liked", "songs", "local", "playlists", "playlist", "artist"].indexOf(win.page) >= 0; sourceComponent: Component { TracksPage { app: win } } }
+            Page { on: win.page === "releases"; sourceComponent: Component { ReleasesPage { app: win } } }
+            Page { id: settingsL; on: win.page === "settings"; sourceComponent: Component { SettingsView { app: win } } }
             Rectangle {
                 visible: win.classic
                 anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
@@ -809,16 +963,17 @@ ApplicationWindow {
             }
         }
 
-        NowPanel {
-            id: right
-            app: win
+        Loader {
+            id: rightP
+            active: visible
+            readonly property string mode: win.panel !== "" ? win.panel : last || "now"
+            sourceComponent: Component { NowPanel { app: win; mode: rightP.mode } }
             property real shownW: shell.rightW
             Behavior on shownW { enabled: Theme.motion; NumberAnimation { duration: Theme.normal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } }
             // keeps its content while sliding away
             property string last: "now"
-            Connections { target: win; function onPanelChanged() { if (win.panel !== "") right.last = win.panel } }
+            Connections { target: win; function onPanelChanged() { if (win.panel !== "") rightP.last = win.panel } }
             Component.onCompleted: if (win.panel !== "") last = win.panel
-            mode: win.panel !== "" ? win.panel : last
             width: shell.panelW; height: shell.bodyH
             x: shell.width - (shownW > 0 ? shownW + 8 : 0)
             visible: shownW > 0
@@ -873,12 +1028,24 @@ ApplicationWindow {
         }
         sourceComponent: Component { ImmersivePlayer { app: win; onClose: win.immersive = false } }
     }
-    readonly property bool popupOpen: songMenu.opened || sleepMenu.opened || addMenu.opened || playlistEditor.opened || dupPopup.opened || deletePopup.opened || plMenu.opened || importPopup.opened || pluginMenu.opened || pluginAsk.opened || topBar.menuOpen || (side.item !== null && side.item.menuOpen === true) || (imm.item !== null && imm.item.popupOpen === true)
+    readonly property bool popupOpen: songMenu.opened || sleepMenu.opened || addMenu.opened || playlistEditor.opened || dupPopup.opened || deletePopup.opened || plMenu.opened || importPopup.opened || creditsSheet.opened || keysSheet.opened || pluginMenu.opened || pluginAsk.opened || topBar.menuOpen || (side.item !== null && side.item.menuOpen === true) || (imm.item !== null && imm.item.popupOpen === true)
     readonly property bool typing: win.activeFocusItem !== null && win.activeFocusItem.hasOwnProperty("inputMethodHints")
     Shortcut { sequence: "Escape"; enabled: (win.immersive || win.nativeFull) && !win.popupOpen; onActivated: { if (win.nativeFull) win.setFull(false); else win.immersive = false } }
     Shortcut { sequence: "Ctrl+K"; enabled: !win.gate && !win.popupOpen; onActivated: { if (win.immersive) win.immersive = false; win.focusSearch() } }
     Shortcut { sequence: "Alt+Left"; enabled: !win.gate && !win.popupOpen && !win.immersive; onActivated: win.goBack() }
     Shortcut { sequence: "Alt+Right"; enabled: !win.gate && !win.popupOpen && !win.immersive; onActivated: win.goForward() }
+    readonly property bool keysOn: !gate && !popupOpen && !typing
+    Shortcut { sequence: "Ctrl+Right"; enabled: win.keysOn; onActivated: win.next() }
+    Shortcut { sequence: "Ctrl+Left"; enabled: win.keysOn; onActivated: win.prev() }
+    Shortcut { sequence: "Ctrl+Up"; enabled: win.keysOn; onActivated: win.volume = Math.min(1, win.volume + 0.05) }
+    Shortcut { sequence: "Ctrl+Down"; enabled: win.keysOn; onActivated: win.volume = Math.max(0, win.volume - 0.05) }
+    Shortcut { sequence: "Ctrl+S"; enabled: win.keysOn; onActivated: win.cycleShuffle() }
+    Shortcut { sequence: "Ctrl+R"; enabled: win.keysOn; onActivated: win.repeat = (win.repeat + 1) % 3 }
+    Shortcut { sequence: "Alt+Shift+B"; enabled: win.keysOn && win.cur !== null; onActivated: win.toggleLike(win.cur) }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.keysOn && !win.immersive; onActivated: win.openEditor(null) }
+    Shortcut { sequence: "Ctrl+Q"; enabled: win.keysOn && !win.immersive; onActivated: win.setPanel(win.panel === "queue" ? "" : "queue") }
+    Shortcut { sequence: "Ctrl+,"; enabled: win.keysOn && !win.immersive; onActivated: win.page = "settings" }
+    Shortcut { sequences: ["Ctrl+/", "Shift+?"]; enabled: win.keysOn; onActivated: keysSheet.open() }
     Shortcut { sequence: "Ctrl+M"; enabled: !win.popupOpen; onActivated: win.openMini() }
     Shortcut { sequence: "F11"; onActivated: win.toggleFull() }
     Shortcut { sequence: "Left"; enabled: win.immersive && !win.typing && !win.popupOpen; onActivated: win.seek(Math.max(0, win.position - 10000)) }
@@ -888,63 +1055,102 @@ ApplicationWindow {
     Shortcut { sequence: "Space"; enabled: !win.typing && !win.popupOpen; onActivated: win.toggle() }
 
     // song actions
-    Popup {
+    PopMenu {
         id: songMenu
         property var track: null
-        property var at: null
-        parent: Overlay.overlay; x: win.menuX(songMenu); y: win.menuY(songMenu)
-        modal: true; dim: at === null; padding: 6
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        exit: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; to: 0; duration: 130; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; to: 0.97; duration: 130; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
+        readonly property var s: track || ({id: "", title: "", artist: "", thumb: ""})
+        readonly property bool online: s.id !== "" && s.id.indexOf("local:") !== 0
+        // the playlist on screen, when the song is in it
+        readonly property var pl: win.page === "playlist" && win.shownPlaylist !== null && !win.shownPlaylist.temp ? win.lib.playlists.filter(function(p) { return p.id === win.shownPlaylist.id && p.tracks.some(function(t) { return t.id === songMenu.s.id }) })[0] || null : null
+        function act(f) { var t = track, p = pl; close(); f(t, p) }
+        Item {
+            width: parent.width; height: 60
+            Cover { x: 8; y: 8; width: 40; height: 40; radius: 4; source: songMenu.s.thumb || "" }
+            Txt { x: 60; y: 10; width: parent.width - 72; text: songMenu.s.title; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+            Txt { x: 60; y: 30; width: parent.width - 72; text: win.artistText(songMenu.s); elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
+        }
+        MenuLine {}
+        MenuRow { icon: "playlist_add"; text: Tr.t("Add to playlist"); onClicked: songMenu.act(t => win.addTo(t)) }
+        MenuRow { readonly property bool liked: win.isLiked(songMenu.s.id); on: liked; icon: liked ? Theme.heartFill : Theme.heart; text: liked ? Tr.t("Remove from Liked songs") : Tr.t("Save to Liked songs"); onClicked: songMenu.act(t => win.toggleLike(t)) }
+        MenuRow { icon: "queue_play_next"; text: Tr.t("Play next"); onClicked: songMenu.act(t => win.playNext(t)) }
+        MenuRow { icon: "queue_music"; text: Tr.t("Add to queue"); onClicked: songMenu.act(t => win.enqueue(t)) }
+        MenuLine { visible: songMenu.pl !== null }
+        MenuRow { visible: songMenu.pl !== null; readonly property bool hid: songMenu.pl !== null && win.isHidden(songMenu.pl.id, songMenu.s.id); icon: hid ? "visibility" : "remove_circle_outline"; text: hid ? Tr.t("Show in this playlist") : Tr.t("Hide in this playlist"); onClicked: songMenu.act((t, p) => win.toggleHide(p.id, t)) }
+        MenuRow { visible: songMenu.pl !== null; icon: "delete"; text: Tr.t("Remove from this playlist"); onClicked: songMenu.act((t, p) => { backend.removeFromPlaylist(p.id, t.id); win.reload(); win.note = Tr.t("Removed") }) }
+        MenuLine { visible: songMenu.online }
+        MenuRow { visible: songMenu.online; icon: Theme.radio; text: Tr.t("Start radio"); onClicked: songMenu.act(t => win.startRadio(t)) }
+        Repeater {
+            model: songMenu.online ? win.artistsOf(songMenu.s).slice(0, 4) : []
+            delegate: MenuRow { required property var modelData; required property int index; icon: "person"; text: win.artistsOf(songMenu.s).length === 1 ? Tr.t("Go to artist") : modelData.name; onClicked: { var a = modelData; songMenu.act(() => win.goToArtist(a)) } }
+        }
+        MenuRow { visible: songMenu.online && (songMenu.s.albumId || "") !== ""; icon: "album"; text: Tr.t("Go to album"); onClicked: songMenu.act(t => win.goToAlbum(t)) }
+        MenuRow { visible: songMenu.online; icon: "info"; text: Tr.t("View credits"); onClicked: songMenu.act(t => win.openCredits(t)) }
+        MenuLine { visible: songMenu.online }
+        MenuRow { visible: songMenu.online; icon: "link"; text: Tr.t("Copy song link"); onClicked: songMenu.act(t => win.copyLink(t)) }
+        MenuRow { visible: songMenu.online; icon: Theme.download; text: Tr.t("Download"); onClicked: songMenu.act(t => win.download([t])) }
+        MenuLine {}
+        MenuRow { icon: win.isDisliked(songMenu.s.id) ? "thumb_down" : "thumb_down_off_alt"; on: win.isDisliked(songMenu.s.id); text: on ? Tr.t("Remove dislike") : Tr.t("Don't recommend this song"); onClicked: songMenu.act(t => win.toggleDislike(t)) }
+        MenuRow { icon: "block"; on: win.isExcluded(songMenu.s.id); text: on ? Tr.t("Include in taste profile") : Tr.t("Exclude from taste profile"); onClicked: songMenu.act(t => win.toggleExclude(t)) }
+        MenuLine { visible: win.pluginSongCommands.length > 0 }
+        Repeater {
+            model: win.pluginSongCommands
+            delegate: MenuRow { required property var modelData; icon: "extension"; text: modelData.title; trailing: modelData.name; onClicked: { var c = modelData; songMenu.act(t => backend.pluginCommand(c.plugin, c.id, JSON.stringify(t))) } }
+        }
+    }
+
+    // who made it
+    Sheet {
+        id: creditsSheet
+        width: 400
         contentItem: Column {
-            spacing: 2
-            Txt { text: songMenu.track ? songMenu.track.title : ""; color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; bottomPadding: 8; topPadding: 4; elide: Text.ElideRight; width: 300 }
-            NavItem { width: 300; icon: "skip_next"; text: Tr.t("Play next"); onClicked: { win.playNext(songMenu.track); songMenu.close() } }
-            NavItem { width: 300; icon: "queue_music"; text: Tr.t("Add to queue"); onClicked: { win.enqueue(songMenu.track); songMenu.close() } }
-            NavItem { visible: win.page === "playlist" && win.shownPlaylist !== null && !win.shownPlaylist.temp; height: visible ? 44 : 0; width: 300; icon: "playlist_remove"; text: Tr.t("Remove from this playlist"); onClicked: { songMenu.close(); backend.removeFromPlaylist(win.shownPlaylist.id, songMenu.track.id); win.reload(); win.note = Tr.t("Removed") } }
-            NavItem { visible: songMenu.track !== null; height: visible ? 44 : 0; width: 300; icon: "thumb_down"; text: songMenu.track && win.isDisliked(songMenu.track.id) ? Tr.t("Remove dislike") : Tr.t("Dislike (don't recommend)"); onClicked: { songMenu.close(); win.toggleDislike(songMenu.track) } }
-            NavItem { visible: songMenu.track !== null; height: visible ? 44 : 0; width: 300; icon: "block"; text: songMenu.track && win.isExcluded(songMenu.track.id) ? Tr.t("Include in taste profile") : Tr.t("Exclude from taste profile"); onClicked: { songMenu.close(); win.toggleExclude(songMenu.track) } }
-            NavItem { visible: win.page === "playlist" && win.shownPlaylist !== null && !win.shownPlaylist.temp; height: visible ? 44 : 0; width: 300; icon: "visibility_off"; text: songMenu.track && win.shownPlaylist && win.isHidden(win.shownPlaylist.id, songMenu.track.id) ? Tr.t("Show in this playlist") : Tr.t("Hide in this playlist"); onClicked: { songMenu.close(); win.toggleHide(win.shownPlaylist.id, songMenu.track) } }
-            NavItem { width: 300; icon: "library_add"; text: Tr.t("Add to playlist"); onClicked: { songMenu.close(); win.addTo(songMenu.track) } }
-            NavItem { visible: songMenu.track !== null && songMenu.track.id.indexOf("local:") !== 0; height: visible ? 44 : 0; width: 300; icon: "person"; text: Tr.t("Go to artist"); onClicked: { songMenu.close(); win.goToArtist(songMenu.track.artist) } }
-            NavItem { width: 300; visible: songMenu.track !== null && songMenu.track.id.indexOf("local:") !== 0; height: visible ? 44 : 0; icon: Theme.radio; text: Tr.t("Start radio"); onClicked: { win.startRadio(songMenu.track); songMenu.close() } }
-            NavItem { visible: songMenu.track !== null && songMenu.track.id.indexOf("local:") !== 0; height: visible ? 44 : 0; width: 300; icon: Theme.download; text: Tr.t("Download"); onClicked: { songMenu.close(); win.download([songMenu.track]) } }
-            Repeater {
-                model: win.pluginSongCommands
-                delegate: NavItem { required property var modelData; width: 300; icon: "extension"; text: modelData.title; trailing: modelData.name; onClicked: { songMenu.close(); backend.pluginCommand(modelData.plugin, modelData.id, JSON.stringify(songMenu.track)) } }
+            spacing: 16
+            Txt { width: parent.width; elide: Text.ElideRight; text: Tr.t("Credits"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 22; font.weight: Font.Bold }
+            Column {
+                width: parent.width; spacing: 2
+                Txt { width: parent.width; elide: Text.ElideRight; text: win.creditsOf ? win.creditsOf.song.title : ""; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 16; font.weight: Font.DemiBold }
+                Artists { width: parent.width; app: win; song: win.creditsOf ? win.creditsOf.song : null; font.pixelSize: 14 }
             }
+            Repeater {
+                model: win.creditsOf ? win.creditsOf.parts : []
+                delegate: Column {
+                    id: part
+                    required property var modelData
+                    width: parent.width; spacing: 2
+                    Txt { text: part.modelData.title; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13 }
+                    Txt { width: parent.width; wrapMode: Text.Wrap; maximumLineCount: 6; elide: Text.ElideRight; text: part.modelData.names.join(", "); color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15 }
+                }
+            }
+            Txt { visible: win.creditsOf !== null && win.creditsOf.parts.length === 0; width: parent.width; wrapMode: Text.Wrap; text: win.creditsOf && win.creditsOf.busy ? Tr.t("Loading…") : Tr.t("YouTube Music has no credits for this song"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14 }
+            PillButton { anchors.right: parent.right; text: Tr.t("Close"); onClicked: creditsSheet.close() }
+        }
+    }
+
+    // shortcuts
+    readonly property var shortcuts: [[Tr.t("Play or pause"), "Space"], [Tr.t("Next song"), "Ctrl+Right"], [Tr.t("Previous song"), "Ctrl+Left"], [Tr.t("Volume"), "Ctrl+Up / Down"], [Tr.t("Shuffle"), "Ctrl+S"], [Tr.t("Repeat"), "Ctrl+R"], [Tr.t("Like"), "Alt+Shift+B"], [Tr.t("Search"), "Ctrl+K"], [Tr.t("New Playlist"), "Ctrl+N"], [Tr.t("Queue"), "Ctrl+Q"], [Tr.t("Mini player"), "Ctrl+M"], [Tr.t("Full screen"), "F11"], [Tr.t("Settings"), "Ctrl+,"], [Tr.t("Back and forward"), "Alt+Left / Right"], [Tr.t("Anywhere in Windows"), "Ctrl+Alt+Shift+P, arrows, L"]]
+    Sheet {
+        id: keysSheet
+        width: 480
+        contentItem: Column {
+            spacing: 16
+            Txt { text: Tr.t("Keyboard shortcuts"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 22; font.weight: Font.Bold }
+            KeyList { width: parent.width; rows: win.shortcuts }
+            PillButton { anchors.right: parent.right; text: Tr.t("Close"); onClicked: keysSheet.close() }
         }
     }
 
     // plugin commands
-    Popup {
+    PopMenu {
         id: pluginMenu
-        property var at: null
-        parent: Overlay.overlay; x: win.menuX(pluginMenu); y: win.menuY(pluginMenu) - 8
-        modal: true; dim: false; padding: 6
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170 } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 110 } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        contentItem: Column {
-            spacing: 2
-            Repeater {
-                model: win.pluginCommands
-                delegate: NavItem { required property var modelData; width: 300; icon: "extension"; text: modelData.title; trailing: modelData.name; onClicked: { pluginMenu.close(); backend.pluginCommand(modelData.plugin, modelData.id, "") } }
-            }
+        Repeater {
+            model: win.pluginCommands
+            delegate: MenuRow { required property var modelData; icon: "extension"; text: modelData.title; trailing: modelData.name; onClicked: { pluginMenu.close(); backend.pluginCommand(modelData.plugin, modelData.id, "") } }
         }
     }
 
     // approve a plugin
-    Popup {
+    Sheet {
         id: pluginAsk
-        anchors.centerIn: Overlay.overlay
-        modal: true; padding: 24; width: 460
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170 } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.OutCubic } } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 120 } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
+        width: 460
         contentItem: Column {
             id: askCol
             readonly property var p: win.newPlugin || ({name: "", id: "", version: "", author: "", desc: "", permissions: [], replaces: null})
@@ -977,14 +1183,9 @@ ApplicationWindow {
     }
 
     // sleep timer
-    Popup {
+    Sheet {
         id: sleepMenu
-        anchors.centerIn: Overlay.overlay
-        modal: true; padding: 10
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        exit: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; to: 0; duration: 130; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; to: 0.97; duration: 130; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
+        padding: 12
         contentItem: Column {
             spacing: 2
             Txt { text: Tr.t("Sleep timer"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; topPadding: 4; bottomPadding: win.sleepOn ? 0 : 8 }
@@ -999,15 +1200,10 @@ ApplicationWindow {
     }
 
     // add to playlist
-    Popup {
+    Sheet {
         id: addMenu
         property var track: null
-        anchors.centerIn: Overlay.overlay
-        modal: true; padding: 10
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        exit: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; to: 0; duration: 130; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; to: 0.97; duration: 130; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
+        padding: 12
         contentItem: Column {
             spacing: 2
             Txt { text: Tr.t("Add to playlist"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; bottomPadding: 8; topPadding: 4 }
@@ -1064,11 +1260,27 @@ ApplicationWindow {
     function loadSimilar() {
         if (settings.offline === true || recent.length === 0) return
         var t = recent[0]
-        similarArtist = (t.artist || "").split(/[,&]/)[0].trim()
+        similarArtist = lead(t)
         backend.similar(t.id)
     }
     Timer { running: !win.autotest && !win.playOnly; interval: 4500; onTriggered: win.loadSimilar() }
-    function goToArtist(name) { note = Tr.t("Opening artist…"); backend.openArtistNamed((name || "").split(/[,&]/)[0].trim()) }
+    // [{name, id}]: the credited ones, then those only named in the title: "Song (feat. A & B)"
+    function artistsOf(s) {
+        function split(text) { return text.split(/,\s+(?!The )|\s+&\s+|\s+and\s+(?!The )/i).map(function(n) { return {name: n.trim(), id: ""} }).filter(function(a) { return a.name !== "" }) }
+        // songs saved by old versions only have one line of text
+        var l = s.artists && s.artists.length ? s.artists : (s.artist || "").split(/,\s+|\s+&\s+/).filter(function(n) { return n !== "" }).map(function(n) { return {name: n, id: ""} })
+        var m = /[(\[](?:feat\.?|ft\.?|featuring|with)\s+([^)\]]{2,80})[)\]]/i.exec(s.title || "")
+        if (!m || l.length === 0) return l
+        var have = l.map(function(a) { return a.name.toLowerCase() }).join("|")
+        return l.concat(split(m[1]).filter(function(a) { return have.indexOf(a.name.toLowerCase()) < 0 }))
+    }
+    function artistText(s) { return artistsOf(s).map(function(a) { return a.name }).join(", ") }
+    function lead(s) { var l = artistsOf(s); return l.length ? l[0].name : "" }
+    function goToArtist(a) {
+        if (!a || !a.name) return
+        immersive = false; note = Tr.t("Opening artist…")
+        if (a.id) backend.artistPage(a.id, a.name, ""); else backend.openArtistNamed(a.name)
+    }
     // artists
     property var artist: null
     property var suggestions: []
@@ -1076,7 +1288,7 @@ ApplicationWindow {
     function openArtist(a) { note = Tr.t("Opening artist…"); backend.artistPage(a.browseId, a.title, a.thumb) }
 
     // duplicates
-    function dupKey(t) { return (t.title || "").toLowerCase().replace(/\(.*?\)|\[.*?\]/g, "").replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim() + "|" + (t.artist || "").toLowerCase().split(/[,&]/)[0].trim() }
+    function dupKey(t) { return (t.title || "").toLowerCase().replace(/\(.*?\)|\[.*?\]/g, "").replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim() + "|" + lead(t).toLowerCase() }
     // [{keep, extras: [places]}]
     function findDupes(tracks) {
         var out = [], byKey = {}
@@ -1137,15 +1349,10 @@ ApplicationWindow {
         else if (shownPlaylist && shownPlaylist.id === r.playlist.id) shownPlaylist = r.playlist
     }
     function pickCover() { imageFor = "cover"; pickImage() }
-    Popup {
+    Sheet {
         onOpened: edName.forceActiveFocus()
         id: playlistEditor
-        anchors.centerIn: Overlay.overlay
-        modal: true; padding: 24; width: 460
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        exit: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; to: 0; duration: 130 } NumberAnimation { property: "scale"; to: 0.97; duration: 130 } } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
+        width: 460
         contentItem: Column {
             spacing: 14
             Row {
@@ -1212,14 +1419,9 @@ ApplicationWindow {
     }
 
     // duplicates
-    Popup {
+    Sheet {
         id: dupPopup
-        anchors.centerIn: Overlay.overlay
-        modal: true; padding: 24; width: 480
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170 } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.OutCubic } } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 120 } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
+        width: 480
         contentItem: Column {
             spacing: 14
             Txt { text: win.dupGroups.length ? Tr.t("Duplicate songs") : Tr.t("No duplicates"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 22; font.weight: Font.Bold }
@@ -1251,14 +1453,9 @@ ApplicationWindow {
     // delete a playlist
     property var delPlaylist: null
     function askDelete(pl) { delPlaylist = pl; deletePopup.open() }
-    Popup {
+    Sheet {
         id: deletePopup
-        anchors.centerIn: Overlay.overlay
-        modal: true; padding: 24; width: 400
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170 } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.OutCubic } } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 120 } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
+        width: 400
         contentItem: Column {
             spacing: 14
             Rectangle { width: 48; height: 48; radius: 24; color: Theme.primaryContainer; Txt { anchors.centerIn: parent; text: "delete"; color: Theme.fgPrimaryContainer; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 26 } }
@@ -1281,37 +1478,34 @@ ApplicationWindow {
 
     // playlist menu
     property var menuPl: null
-    function playlistMenuFor(pl, pos) { menuPl = pl; plMenu.at = pos || null; plMenu.open() }
-    Popup {
+    function playlistMenuFor(pl, pos) { menuPl = pl; plMenu.popup(pos) }
+    PopMenu {
         id: plMenu
-        property var at: null
-        parent: Overlay.overlay; x: win.menuX(plMenu); y: win.menuY(plMenu)
-        modal: true; dim: at === null; padding: 6
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170 } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.OutCubic } } }
-        exit: Transition { NumberAnimation { property: "opacity"; to: 0; duration: 110 } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
-        contentItem: Column {
-            spacing: 2
-            Txt { text: win.menuPl ? win.menuPl.name : ""; color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 18; font.weight: Font.Bold; leftPadding: 8; bottomPadding: 8; topPadding: 4; elide: Text.ElideRight; width: 280 }
-            NavItem { width: 280; icon: "push_pin"; text: win.menuPl && win.menuPl.pinned === true ? Tr.t("Unpin Playlist") : Tr.t("Pin Playlist"); onClicked: { plMenu.close(); win.togglePin(win.menuPl) } }
-            NavItem { width: 280; icon: "edit"; text: Tr.t("Edit Playlist"); onClicked: { plMenu.close(); win.openEditor(win.menuPl) } }
-            NavItem { width: 280; visible: win.menuPl !== null && win.menuPl.tracks.length > 0; height: visible ? 44 : 0; icon: Theme.download; text: Tr.t("Download"); onClicked: { plMenu.close(); win.download(win.menuPl.tracks) } }
-            NavItem { width: 280; icon: "ios_share"; text: Tr.t("Copy share code"); onClicked: { plMenu.close(); win.copyShareCode(win.menuPl) } }
-            NavItem { width: 280; icon: "save"; text: Tr.t("Save file"); onClicked: { plMenu.close(); win.saveShareFile(win.menuPl) } }
-            NavItem { width: 280; icon: "delete"; text: Tr.t("Delete Playlist"); onClicked: { plMenu.close(); win.askDelete(win.menuPl) } }
+        readonly property var pl: win.menuPl || ({id: "", name: "", tracks: []})
+        function act(f) { var p = pl; close(); f(p) }
+        Item {
+            width: parent.width; height: 60
+            PlaylistArt { x: 8; y: 8; width: 40; height: 40; radius: 4; pl: win.menuPl }
+            Txt { x: 60; y: 10; width: parent.width - 72; text: plMenu.pl.name; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
+            Txt { x: 60; y: 30; width: parent.width - 72; text: plMenu.pl.tracks.length + " " + (plMenu.pl.tracks.length === 1 ? Tr.t("song") : Tr.t("songs")); elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
         }
+        MenuLine {}
+        MenuRow { visible: plMenu.pl.tracks.length > 0; icon: Theme.play; text: Tr.t("Play"); onClicked: plMenu.act(p => win.playAll(p.tracks, "playlist:" + p.id)) }
+        MenuRow { visible: plMenu.pl.tracks.length > 0; icon: "queue_music"; text: Tr.t("Add to queue"); onClicked: plMenu.act(p => win.enqueueAll(p.tracks)) }
+        MenuRow { on: plMenu.pl.pinned === true; icon: "push_pin"; text: on ? Tr.t("Unpin Playlist") : Tr.t("Pin Playlist"); onClicked: plMenu.act(p => win.togglePin(p)) }
+        MenuRow { icon: "edit"; text: Tr.t("Edit Playlist"); onClicked: plMenu.act(p => win.openEditor(p)) }
+        MenuRow { visible: plMenu.pl.tracks.length > 0; icon: Theme.download; text: Tr.t("Download"); onClicked: plMenu.act(p => win.download(p.tracks)) }
+        MenuLine {}
+        MenuRow { icon: "ios_share"; text: Tr.t("Copy share code"); onClicked: plMenu.act(p => win.copyShareCode(p)) }
+        MenuRow { icon: "save"; text: Tr.t("Save file"); onClicked: plMenu.act(p => win.saveShareFile(p)) }
+        MenuLine {}
+        MenuRow { icon: "delete"; text: Tr.t("Delete Playlist"); onClicked: plMenu.act(p => win.askDelete(p)) }
     }
 
     // import and Exportify
-    Popup {
+    Sheet {
         id: importPopup
-        anchors.centerIn: Overlay.overlay
-        modal: true; padding: 22; width: 520
-        enter: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 170; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: 260; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        exit: Transition { ParallelAnimation { NumberAnimation { property: "opacity"; to: 0; duration: 130; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } NumberAnimation { property: "scale"; to: 0.97; duration: 130; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.curve } } }
-        background: Rectangle { color: Theme.containerHighest; radius: Theme.radiusLarge }
-        Overlay.modal: Rectangle { color: "#99000000" }
+        width: 520
         contentItem: Column {
             spacing: 12
             Txt { text: Tr.t("Import a playlist"); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 22; font.weight: Font.Bold }
@@ -1363,7 +1557,7 @@ ApplicationWindow {
         }
     }
 
-    function copyShareCode(pl) { clip.text = backend.exportCode(pl.id); clip.selectAll(); clip.copy(); note = Tr.t("Share code copied") }
+    function copyShareCode(pl) { copyText(backend.exportCode(pl.id), Tr.t("Share code copied")) }
     function search(q) { backend.search(q) }
 
     // `--autotest [--shots=prefix]`: search, play, take pictures, quit
@@ -1383,14 +1577,39 @@ ApplicationWindow {
     readonly property string shots: { var a = Qt.application.arguments; for (var i = 0; i < a.length; i++) if (a[i].indexOf("--shots=") === 0) return a[i].substring(8); return "" }
     function shot(name) { if (shots) ((name.indexOf("immersive") === 0 || name === "reveal") ? imm : shell).grabToImage(function(r) { r.saveToFile(shots + name + ".png") })
         if (shots && !immersive) topBar.grabToImage(function(r) { r.saveToFile(shots + name + "_top.png") }) }
+    // `--autotest --tour`: only pictures, of every immersive look, settings section and menu
+    readonly property bool touring: Qt.application.arguments.indexOf("--tour") >= 0
+    property int tourAt: -1
+    property string testId: ""
+    readonly property var tour: !touring ? [] : [
+        // moving through the queue: past its end, back, and into what played before
+        ["f1", function() { testId = cur.id; testLiked = queue.slice(1, 2); playList([cur], 0); next() }], ["f2", function() {}], ["f3", function() {}],
+        ["f4", function() { console.log("AUTOTEST next past the end moved=" + (cur.id !== testId) + " queue=" + queue.length + " doubles=" + (queue.length - queue.map(dupKey).filter(function(k, i, l) { return l.indexOf(k) === i }).length)); seek(0); prev() }],
+        ["f5", function() { console.log("AUTOTEST previous back=" + (cur.id === testId)); playList(testLiked, 0) }],
+        ["f6", function() { prev(); console.log("AUTOTEST previous across lists=" + (cur.id === testId)); next(); next(); next(); prev() }],
+        ["f7", function() {}], ["f8", function() { console.log("AUTOTEST fast skipping playing=" + playing + " loading=" + loading + " artists=" + artistsOf(cur).map(function(a) { return a.name + ":" + a.id }).join(" ") + " album=" + cur.album) ; goToAlbum(cur) }],
+        ["f9", function() {}], ["albumpage", function() { console.log("AUTOTEST album page=" + page + " tracks=" + (shownPlaylist ? shownPlaylist.tracks.length : 0)) }],
+        ["home", function() { page = "home" }], ["menu", function() { songMenuFor(cur, {x: win.width - 40, y: win.height - 60}) }], ["credits", function() { songMenu.close(); openCredits(cur) }]]
+        .concat([["center", function() { creditsSheet.close(); setPanel("now"); immersive = true }]])
+        .concat(["circle", "rounded", "wavy"].map(function(s) { return ["shape_" + s, function() { saveUi("immShape", s) }] }))
+        .concat(["line", "dots", "off", "bars"].map(function(s) { return ["bars_" + s, function() { saveUi("immBars", s) }] }))
+        .concat(["cover", "aurora", "duotone", "sunset", "ink", "paper", "vinyl", "liquid"].map(function(s) { return ["theme_" + s, function() { saveUi("immTheme", s) }] }))
+        .concat(["split", "lyrics", "poster", "center"].map(function(s) { return ["layout_" + s, function() { saveUi("immLayout", s) }] }))
+        .concat([["look", function() { imm.item.swapPanel("look") }], ["artistpage", function() { goToArtist(artistsOf(cur)[0]) }], ["artistpage2", function() {}]])
+        .concat(["profile", "look", "immersive", "playback", "library", "accounts", "plugins", "system", "keys", "about"].map(function(s) { return ["set_" + s, function() { page = "settings"; settingsL.item.section = s }] }))
+    Timer { id: tourT; interval: 1500; repeat: true; onTriggered: {
+        if (tourAt >= 0) { win.shot((immersive ? "immersive_" : "") + tour[tourAt][0]) }
+        tourNext.start() } }
+    Timer { id: tourNext; interval: 400; onTriggered: { if (++tourAt >= tour.length) Qt.quit(); else tour[tourAt][1]() } }
+    Timer { running: autotest && touring; interval: 9000; onTriggered: tourT.start() }
     Timer { running: autotest && pluginArg === ""; interval: 600; onTriggered: { backend.search("daft punk get lucky"); var pa = Qt.application.arguments.filter(function(a) { return a.indexOf("--palette=") === 0 })[0]; if (pa) backend.palette(pa.substring(10)) } }
-    Timer { id: t1; interval: 9000; onTriggered: { win.shot("home"); t2.start() } }
+    Timer { id: t1; interval: 9000; onTriggered: { if (win.touring) return; win.shot("home"); t2.start() } }
     Timer { id: t2; interval: 1200; onTriggered: { win.page = "search"; searchView.run("drake"); t3.interval = 5000; t3.start() } }
     Timer { id: t3; interval: 900; onTriggered: { win.shot("search"); win.immersive = true; revealShot.start(); t4.start() } }
     Timer { id: revealShot; interval: 330; onTriggered: { console.log("AUTOTEST reveal=" + win.immReveal + " reach=" + win.revealReach + " anim=" + openMotion.running); win.shot("reveal") } }
     Timer { id: t4; interval: 1500; onTriggered: { win.shot("immersive"); if (imm.item) imm.item.swapPanel("lyrics"); p1.start() } }
     Timer { id: p1; interval: 1500; onTriggered: { win.shot("immersive_lyrics"); if (imm.item) imm.item.swapPanel("queue"); p2.start() } }
-    Timer { id: p2; interval: 1300; onTriggered: { win.shot("immersive_queue"); p2b.start() } }
+    Timer { id: p2; interval: 1300; onTriggered: { win.shot("immersive_queue"); var b = win.bands.map(function(x) { return Math.round(x * 255) }); console.log("AUTOTEST bands=" + b.length + " sample=" + b.slice(0, 12).join(" ") + " max=" + Math.max.apply(null, b.map(Number))); p2b.start() } }
     Timer { id: p2b; interval: 600; onTriggered: { if (imm.item) imm.item.swapPanel("sound"); win.setEq(win.eqPresets[19].g); p3.start() } }
     Timer { id: p3; interval: 1300; onTriggered: { console.log("AUTOTEST eq name=" + win.eqName + " gains=" + win.eqGains.join(",")); win.shot("immersive_sound"); p3b.start() } }
     Timer { id: p3b; interval: 600; onTriggered: { win.setEq([0, 0, 0, 0, 0, 0]); if (imm.item) imm.item.swapPanel(""); t5.start() } }
@@ -1414,7 +1633,7 @@ ApplicationWindow {
     Timer { id: homeShot; interval: 1800; onTriggered: { win.shot("home2"); win.page = "playlists"; gridShot.start() } }
     Timer { id: gridShot; interval: 1200; onTriggered: { win.shot("grid"); win.setPanel("now"); gridNav.start() } }
     Timer { id: gridNav; interval: 500; onTriggered: { win.openPlaylist(win.lib.playlists.filter(function(p) { return p.name === "Road Trip" })[0]); plShot.start() } }
-    Timer { id: plShot; interval: 1500; onTriggered: { win.shot("playlist"); win.openEditor(win.shownPlaylist); edShot.start() } }
+    Timer { id: plShot; interval: 1500; onTriggered: { win.shot("playlist"); var o = win.shownPlaylist.tracks.length; tracksPage.drag(0, 150); console.log("AUTOTEST dragged first to third=" + (win.lib.playlists.filter(function(p) { return p.id === win.shownPlaylist.id })[0].tracks[2].id === win.shownPlaylist.tracks[0].id) + " of " + o); win.openEditor(win.shownPlaylist); edShot.start() } }
     Timer { id: edShot; interval: 700; onTriggered: { win.shot("editor"); win.closeEditor(); win.page = "local"; localShot.start() } }
     Timer { id: localShot; interval: 3500; onTriggered: { win.shot("local"); console.log("AUTOTEST local at top=" + tracksPage.atTop); console.log("AUTOTEST local tracks=" + win.localTracks.length + " first=" + (win.localTracks.length ? win.localTracks[0].title + " / " + win.localTracks[0].artist : "")); songsGo.start() } }
     // pictures are taken a frame later, so wait before changing page
@@ -1434,8 +1653,6 @@ ApplicationWindow {
     Timer {
         id: t6; interval: 7000
         onTriggered: {
-            var b = backend.bands(win.cur.id, 20000).split(",")
-            console.log("AUTOTEST bands=" + b.length + " sample=" + b.slice(0, 12).join(" ") + " max=" + Math.max.apply(null, b.map(Number)))
             var c = JSON.parse(backend.createProfile("Test", "#ffffff", "1234"))
             var id = c.profiles[c.profiles.length - 1].id
             console.log("AUTOTEST profile created=" + c.ok + " count=" + c.profiles.length + " locked=" + c.profiles[c.profiles.length - 1].locked)

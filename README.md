@@ -15,7 +15,7 @@
 
 ## Why Cloudify
 
-- **Light and quick.** Rust core, no web view and no media framework. It idles at a few megabytes and plays on about 1 % CPU. Songs start while they are still downloading.
+- **Light and quick.** Rust core, and the player needs no web engine. Pages you leave are unloaded, and unused memory goes back to Windows. Songs start while they are still downloading.
 - **Looks good.** Material-style design with scalloped shapes, wavy seek bars and soft motion. The whole app takes its colors from the album that is playing.
 - **Your music, your way.** Playlists, liked songs, daily mixes, local files, import and export.
 
@@ -24,15 +24,17 @@
 | | |
 |---|---|
 | **Search** | Songs, albums and artists from YouTube Music, with suggestions, recent searches and filters. Add your own Spotify API keys for Spotify results too. |
-| **Artist and album pages** | Top songs and albums for any artist; open an album to play it. |
-| **Immersive player** | Full-window player with a spectrum ring around the cover, a blurred backdrop in the cover's colors, synced lyrics, an up-next queue, a sleep timer and a sound panel. True fullscreen (F11) that hides the controls when the mouse rests. |
+| **Artist and album pages** | Top songs with play counts, albums, and every credited artist by name. Click an artist or an album anywhere to open it. |
+| **Song credits** | Who performed, wrote and produced a song. |
+| **Immersive player** | Eight themes and four layouts. The cover can be wavy, round or rounded, and the spectrum follows its edge in the cover's own colors. Synced lyrics with a timing control, an up-next queue, a sleep timer and a sound panel. True fullscreen (F11) that hides the controls when the mouse rests. |
 | **Sound** | Six-band equalizer with 22 presets and your own, preamp, playback speed, pitch, volume normalization, crossfade and gapless playback, and an output device picker. |
-| **Playlists** | Create, edit and pin playlists, and search for songs to add right inside one. Pick a cover photo or a generated design. Find and remove duplicates, hide songs in one playlist. |
+| **Playlists** | Create, edit and pin playlists, and search for songs to add right inside one. Pick a cover photo or a generated design. Drag songs to reorder them, find and remove duplicates, hide songs in one playlist, and get recommended songs for it. |
 | **Import and export** | Import from a YouTube or Spotify link, from Spotify through the built-in Exportify window, from a CSV, or from a share code. Export a playlist as a share code or a `.cloud` file. |
 | **Daily mixes** | Six mixes every day, built from the songs you like and play. Dislike a song or exclude it from your taste profile and it stays out of your mixes. |
+| **Smart shuffle and radio** | Mix recommended songs into a playlist, or start a radio from any song. |
 | **New releases** | Albums and singles of this year and the last by the artists you play most. |
 | **Mini player** | A small window that stays on top (Ctrl+M). |
-| **Plugins** | Small scripts you install yourself. They run in a sandbox: no files, no internet, and only the permissions you approve. [Write one](docs/plugins.md). |
+| **Plugins** | Small scripts you install yourself. They run in a sandbox: no files, no internet, and only the permissions you approve. [Write one](#write-a-plugin). |
 | **Stats** | Listening time, the last 14 days, top songs and top artists. |
 | **Local files** | Scan your Music folder (or any folder) and play mp3, flac, ogg, wav and m4a files. |
 | **Offline mode** | Plays only what is downloaded or on your computer. |
@@ -67,6 +69,41 @@ $env:Path = "C:\Qt\6.10.3\msvc2022_64\bin;$env:Path"
 cargo run --release
 powershell -File tools\stage.ps1        # builds and prepares the installer folder
 ```
+
+## Write a plugin
+
+A plugin is a `.zip` with two files at its top level: `manifest.json` and `main.rhai`, a script in [Rhai](https://rhai.rs/book/), which looks a lot like JavaScript. [examples/skip-live](examples/skip-live) is a complete one. To install a plugin, open Settings, Plugins, turn on **Allow plugins**, then choose **Install from file**.
+
+**manifest.json**
+
+| Field | |
+|---|---|
+| `id` | 2 to 40 small letters, digits or dashes. Installing the same `id` replaces the plugin |
+| `name`, `version`, `author`, `description` | shown to the user |
+| `permissions` | any of `songs`, `control`, `notify` |
+| `commands` | up to 8 `{id, title}`, shown behind the puzzle button in the player |
+| `songCommands` | the same, shown in a song's menu; needs `songs` |
+
+**Functions Cloudify calls.** Write only the ones you need. Code outside functions is not run.
+
+| Function | When | Needs |
+|---|---|---|
+| `on_track(song)` | a song starts | `songs` |
+| `on_playing(playing)` | play or pause | `songs` |
+| `on_command(id)` | one of your `commands` is clicked | |
+| `on_song_command(id, song)` | one of your `songCommands` is clicked | `songs` |
+
+`song` has `title`, `artist`, `album`, `duration` (seconds) and `id` (empty for files on the computer).
+
+**Functions you can call**
+
+| Function | Needs |
+|---|---|
+| `play()`, `pause()`, `next()`, `previous()`, `seek(seconds)`, `volume(0.0 to 1.0)` | `control` |
+| `notify(text)`: a short message, shown with the plugin's name | `notify` |
+| `save(key, value)`, `load(key)`: text, numbers and true/false; `load` gives `()` if there is nothing | |
+
+**Limits.** A plugin cannot reach files, the internet, other programs, the library or the settings. One call may take 0.2 seconds and 300,000 steps. Text may be 4 KB, lists 1,000 items, and storage 100 values of 1 KB. More than 20 actions in 10 seconds, a limit reached, or three errors in a row turns the plugin off and shows why in Settings.
 
 ## Publishing an update
 

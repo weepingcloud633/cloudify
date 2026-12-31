@@ -10,7 +10,7 @@ Flickable {
     contentHeight: col.height + 16 + app.bottomPad
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+    ScrollBar.vertical: Bar { }
 
     property string filter: "all" // all | songs | albums | artists
     onQueryChanged: { filter = "all"; contentY = 0 }
@@ -138,7 +138,7 @@ Flickable {
                     MouseArea { id: bma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => m.button === Qt.RightButton ? r.app.songMenuFor(topRow.best, bma.mapToItem(null, m.x, m.y)) : parent.go() }
                     Cover { x: 20; y: 20; width: 96; height: 96; radius: 6; source: topRow.best ? topRow.best.thumb : "" }
                     Txt { x: 20; y: 132; width: parent.width - 40; text: topRow.best ? topRow.best.title : ""; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 28; font.weight: Font.Bold }
-                    Txt { x: 20; y: 174; width: parent.width - 100; text: topRow.best ? Tr.t("Song") + " • " + topRow.best.artist : ""; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14 }
+                    Txt { x: 20; y: 174; width: parent.width - 100; text: topRow.best ? Tr.t("Song") + " • " + r.app.artistText(topRow.best) : ""; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14 }
                     PlayButton {
                         id: bpb
                         anchors.right: parent.right; anchors.rightMargin: 20

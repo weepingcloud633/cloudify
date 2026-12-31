@@ -64,11 +64,91 @@ fn new_id() -> String {
     format!("{:x}", t)
 }
 
-fn slim(t: &Value) -> Value {
-    json!({
+/// a song as it is saved
+pub fn slim(t: &Value) -> Value {
+    let mut s = json!({
         "id": t["id"], "title": t["title"], "artist": t["artist"],
         "album": t["album"], "dur": t["dur"], "thumb": t["thumb"],
+    });
+    for k in ["artists", "albumId"] {
+        if !t[k].is_null() {
+            s[k] = t[k].clone();
+        }
+    }
+    s
+}
+
+fn each_song(v: &mut Value, f: &mut dyn FnMut(&mut Value)) {
+    v["liked"].as_array_mut().into_iter().flatten().for_each(&mut *f);
+    for p in v["playlists"].as_array_mut().into_iter().flatten() {
+        p["tracks"].as_array_mut().into_iter().flatten().for_each(&mut *f);
+    }
+}
+
+/// writes better details of songs wherever they are saved
+pub fn update_songs(songs: &[Value]) {
+    let hit = |t: &Value| songs.iter().find(|s| s["id"] == t["id"]);
+    let mut saved = false;
+    locked(|v| each_song(v, &mut |t| saved |= hit(t).is_some()), false);
+    if saved {
+        with(|v| {
+            each_song(v, &mut |t| {
+                if let Some(s) = hit(t) {
+                    *t = crate::ytm::repair(t, s)
+                }
+            })
+        });
+    }
+}
+
+/// songs saved before artists and albums were kept properly
+pub fn old_songs() -> Vec<String> {
+    let mut out = std::collections::BTreeSet::new();
+    locked(
+        |v| {
+            each_song(v, &mut |t| {
+                if let (false, Some(id)) = (t["artists"].is_array(), t["id"].as_str()) {
+                    out.insert(id.to_string());
+                }
+            })
+        },
+        false,
+    );
+    out.into_iter().collect()
+}
+
+/// artists and albums the user follows; `item`: `{browseId, title, sub, thumb}`
+pub fn toggle_saved(item: &Value) -> bool {
+    let id = item["browseId"].as_str().unwrap_or("");
+    if !(id.starts_with("UC") || id.starts_with("MPRE")) || id.len() > 60 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        return false;
+    }
+    with(|v| {
+        if !v["saved"].is_array() {
+            v["saved"] = json!([]);
+        }
+        let list = v["saved"].as_array_mut().unwrap();
+        let before = list.len();
+        list.retain(|x| x["browseId"] != id);
+        if list.len() < before {
+            return false;
+        }
+        let thumb = item["thumb"].as_str().filter(|u| known_picture(u)).unwrap_or("");
+        list.insert(0, json!({"browseId": id, "title": shared_text(&item["title"], "Untitled", 200), "sub": shared_text(&item["sub"], "", 200), "thumb": thumb}));
+        true
     })
+}
+
+/// a song moves to another place in its playlist
+pub fn move_in_playlist(id: &str, from: usize, to: usize) {
+    with(|v| {
+        if let Some(list) = v["playlists"].as_array_mut().and_then(|a| a.iter_mut().find(|p| p["id"] == id)).and_then(|p| p["tracks"].as_array_mut()) {
+            if from < list.len() && to < list.len() {
+                let t = list.remove(from);
+                list.insert(to, t);
+            }
+        }
+    });
 }
 
 pub fn snapshot() -> Value {
@@ -263,6 +343,7 @@ pub fn playlist_payload(id: &str, by: &str) -> Option<Value> {
         let pl = v["playlists"].as_array()?.iter().find(|p| p["id"] == id)?;
         // local files stay out: their ids are paths on this computer
         let tracks: Vec<&Value> = pl["tracks"].as_array()?.iter().filter(|t| !t["id"].as_str().unwrap_or("").starts_with("local:")).collect();
+        let tracks: Vec<Value> = tracks.into_iter().map(|t| json!({"id": t["id"], "title": t["title"], "artist": t["artist"], "album": t["album"], "dur": t["dur"], "thumb": t["thumb"]})).collect();
         Some(json!({"app": "cloud-music", "v": 1, "kind": "playlist", "name": pl["name"], "desc": pl["desc"], "by": by, "tracks": tracks}))
     })
 }
@@ -526,6 +607,26 @@ pub fn match_song(w: &Wanted) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn songs_move_get_repaired_and_artists_are_followed() {
+        let t = |id: &str| json!({"id": id, "title": id, "artist": "A", "album": "2026", "dur": 1, "thumb": ""});
+        let pl = create_playlist("Move", vec![t("m1"), t("m2"), t("m3")], "")["id"].as_str().unwrap().to_string();
+        move_in_playlist(&pl, 2, 0);
+        move_in_playlist(&pl, 0, 9);
+        let mut fixed = t("m1");
+        fixed["album"] = json!("Real");
+        fixed["artists"] = json!([{"name": "A", "id": "UC1"}]);
+        update_songs(&[fixed]);
+        let find = || snapshot()["playlists"].as_array().unwrap().iter().find(|p| p["id"] == pl.as_str()).unwrap()["tracks"].clone();
+        assert_eq!((find()[0]["id"].as_str(), find()[1]["album"].as_str(), find()[2]["album"].as_str()), (Some("m3"), Some("Real"), Some("2026")));
+        assert_eq!(find()[1]["artists"][0]["id"], "UC1");
+        delete_playlist(&pl);
+        assert!(!toggle_saved(&json!({"browseId": "../../x", "title": "bad"})));
+        let a = json!({"browseId": "UCabc", "title": "A", "thumb": "file://evil/x"});
+        assert!(toggle_saved(&a) && snapshot()["saved"][0]["thumb"] == "");
+        assert!(!toggle_saved(&a) && snapshot()["saved"].as_array().unwrap().is_empty());
+    }
 
     #[test]
     fn a_hostile_share_loses_its_paths_and_foreign_links() {

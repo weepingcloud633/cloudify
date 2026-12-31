@@ -209,6 +209,31 @@ pub mod qobject {
         #[qinvokable]
         fn lyrics(self: Pin<&mut Backend>, track: &QString);
         #[qinvokable]
+        #[cxx_name = "lyricsOffset"]
+        fn lyrics_offset(self: &Backend, vid: &QString, ms: i32);
+        #[qsignal]
+        #[cxx_name = "songInfo"]
+        fn song_info(self: Pin<&mut Backend>, json: QString);
+        #[qinvokable]
+        #[cxx_name = "repairSongs"]
+        fn repair_songs(self: Pin<&mut Backend>, more: &QString);
+        #[qinvokable]
+        fn credits(self: Pin<&mut Backend>, vid: &QString);
+        #[qsignal]
+        #[cxx_name = "creditsReady"]
+        fn credits_ready(self: Pin<&mut Backend>, vid: QString, json: QString);
+        #[qinvokable]
+        fn visualize(self: &Backend, vid: &QString);
+        #[qinvokable]
+        #[cxx_name = "toggleSaved"]
+        fn toggle_saved(self: &Backend, item: &QString) -> bool;
+        #[qinvokable]
+        #[cxx_name = "moveInPlaylist"]
+        fn move_in_playlist(self: &Backend, id: &QString, from: i32, to: i32);
+        #[qinvokable]
+        #[cxx_name = "onRepeat"]
+        fn on_repeat(self: &Backend) -> QString;
+        #[qinvokable]
         #[cxx_name = "startHotkeys"]
         fn start_hotkeys(self: Pin<&mut Backend>);
         #[qinvokable]
@@ -274,7 +299,7 @@ pub mod qobject {
         fn searched_all(self: Pin<&mut Backend>, query: QString, json: QString);
         #[qinvokable]
         #[cxx_name = "albumTracks"]
-        fn album_tracks(self: Pin<&mut Backend>, browse_id: &QString, album: &QString, artist: &QString, thumb: &QString);
+        fn album_tracks(self: Pin<&mut Backend>, browse_id: &QString, album: &QString, thumb: &QString);
         #[qsignal]
         #[cxx_name = "albumReady"]
         fn album_ready(self: Pin<&mut Backend>, json: QString);
@@ -437,14 +462,6 @@ impl qobject::Backend {
         }
         std::thread::spawn(move || {
             let res = stream::prepare(&vid);
-            if let Ok(t) = &res {
-                let (t, v) = (t.clone(), vid.clone());
-                std::thread::spawn(move || {
-                    if let Ok((p, _)) = stream::wait_done(&t) {
-                        crate::spectrum::ensure(&v, &p);
-                    }
-                });
-            }
             let _ = qt.queue(move |mut b| match res {
                 Ok(_) => b.as_mut().play_ready(q(&vid)),
                 Err(e) => b.as_mut().play_failed(q(&vid), q(&e)),
@@ -582,13 +599,13 @@ impl qobject::Backend {
         });
     }
 
-    pub fn album_tracks(self: Pin<&mut Self>, browse_id: &QString, album: &QString, artist: &QString, thumb: &QString) {
-        let (b, a, ar, t) = (browse_id.to_string(), album.to_string(), artist.to_string(), thumb.to_string());
+    pub fn album_tracks(self: Pin<&mut Self>, browse_id: &QString, album: &QString, thumb: &QString) {
+        let (b, a, t) = (browse_id.to_string(), album.to_string(), thumb.to_string());
         let qt = self.qt_thread();
         std::thread::spawn(move || {
-            let out = match crate::ytm_more::album_tracks(&b, &a, &ar, &t) {
-                Ok(v) => json!({"ok": true, "title": a, "tracks": v}),
-                Err(e) => json!({"ok": false, "error": e}),
+            let out = match crate::ytm_more::album_tracks(&b, &a, &t) {
+                Ok(v) => json!({"ok": true, "id": b, "album": v}),
+                Err(e) => json!({"ok": false, "id": b, "error": e}),
             };
             let _ = qt.queue(move |mut bk| bk.as_mut().album_ready(q(&out.to_string())));
         });
@@ -763,15 +780,102 @@ impl qobject::Backend {
         let qt = self.qt_thread();
         std::thread::spawn(move || {
             let vid = t["id"].as_str().unwrap_or("").to_string();
-            let out = crate::lyrics::fetch(
-                &vid,
-                t["title"].as_str().unwrap_or(""),
-                t["artist"].as_str().unwrap_or(""),
-                t["album"].as_str().unwrap_or(""),
-                t["dur"].as_u64().unwrap_or(0),
-            );
+            let mut track = t;
+            let mut info = None;
+            // saved by an older version, or never looked up
+            if !vid.starts_with("local:") && (!track["artists"].is_array() || track["albumId"].is_null() || !crate::lyrics::cached(&vid)) {
+                info = ytm::info(&vid).ok();
+            }
+            if let Some(i) = &info {
+                let better = ytm::repair(&track, &i.track);
+                if library::slim(&better) != library::slim(&track) {
+                    library::update_songs(std::slice::from_ref(&better));
+                    let out = library::slim(&better).to_string();
+                    let _ = qt.queue(move |mut b| b.as_mut().song_info(q(&out)));
+                }
+                track = better;
+            }
+            let out = crate::lyrics::fetch(&vid, &track, info.as_ref());
             let _ = qt.queue(move |mut b| b.as_mut().lyrics_ready(q(&vid), q(&out.to_string())));
         });
+    }
+
+    pub fn lyrics_offset(&self, vid: &QString, ms: i32) {
+        crate::lyrics::set_offset(&vid.to_string(), ms);
+    }
+
+    /// looks up songs saved by older versions, which kept a year as the album. `more`: ids not in the library
+    pub fn repair_songs(self: Pin<&mut Self>, more: &QString) {
+        let mut ids = library::old_songs();
+        ids.extend(parse(more).as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)));
+        ids.retain(|i| i.len() == 11 && i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'));
+        ids.truncate(3000);
+        if ids.is_empty() {
+            return;
+        }
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            for part in ids.chunks(50) {
+                let mut songs = ytm::infos(part);
+                for s in &mut songs {
+                    // a music video names no album: ask again when it plays
+                    if s["albumId"] == "" {
+                        s["albumId"] = Value::Null;
+                    }
+                }
+                if songs.is_empty() {
+                    continue;
+                }
+                library::update_songs(&songs);
+                let out = Value::Array(songs).to_string();
+                let _ = qt.queue(move |mut b| b.as_mut().song_info(q(&out)));
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        });
+    }
+
+    pub fn credits(self: Pin<&mut Self>, vid: &QString) {
+        let vid = vid.to_string();
+        let qt = self.qt_thread();
+        std::thread::spawn(move || {
+            let out = match ytm::credits(&vid) {
+                Ok(v) => json!({"ok": true, "parts": v}),
+                Err(_) => json!({"ok": false, "parts": []}),
+            };
+            let _ = qt.queue(move |mut b| b.as_mut().credits_ready(q(&vid), q(&out.to_string())));
+        });
+    }
+
+    /// levels for the song on screen; "" frees them
+    pub fn visualize(&self, vid: &QString) {
+        let vid = vid.to_string();
+        if !crate::spectrum::want(&vid) {
+            return;
+        }
+        std::thread::spawn(move || {
+            let track = match vid.strip_prefix("local:") {
+                Some(p) => stream::local(p),
+                None => stream::prepare(&vid),
+            };
+            if let Ok((p, _)) = track.and_then(|t| stream::wait_done(&t)) {
+                crate::spectrum::ensure(&vid, &p);
+            }
+        });
+    }
+
+    pub fn toggle_saved(&self, item: &QString) -> bool {
+        library::toggle_saved(&parse(item))
+    }
+
+    pub fn move_in_playlist(&self, id: &QString, from: i32, to: i32) {
+        if from >= 0 && to >= 0 {
+            library::move_in_playlist(&id.to_string(), from as usize, to as usize);
+        }
+    }
+
+    /// the songs played most in the last 30 days
+    pub fn on_repeat(&self) -> QString {
+        q(&json!(crate::stats::on_repeat()).to_string())
     }
 
     pub fn start_hotkeys(self: Pin<&mut Self>) {
@@ -893,6 +997,9 @@ impl qobject::Backend {
     }
 
     pub fn start_media_overlay(self: Pin<&mut Self>) {
+        if crate::silent() {
+            return;
+        }
         let qt = self.qt_thread();
         let hwnd = main_hwnd();
         if hwnd == 0 {

@@ -4,15 +4,11 @@ import QtQuick.Controls.Basic
 Item {
     id: r
     required property var app
-    readonly property string greeting: {
-        var h = new Date().getHours()
-        return h < 5 ? Tr.t("Up late…") : h < 12 ? Tr.t("Good morning") : h < 18 ? Tr.t("Good afternoon") : Tr.t("Good evening")
-    }
     readonly property var playlists: app.pinnedList.concat(app.lib.playlists.filter(function(p) { return p.pinned !== true }))
     readonly property var tiles: {
         var out = [{t: Tr.t("Liked songs"), go: "liked"}]
         for (var i = 0; i < playlists.length && out.length < 6; i++) out.push({t: playlists[i].name, pl: playlists[i]})
-        for (var m = 0; m < app.mixes.length && out.length < 6; m++) out.push({t: app.mixes[m].name, mix: app.mixes[m]})
+        for (var m = 0; m < app.madeFor.length && out.length < 6; m++) out.push({t: app.madeFor[m].name, mix: app.madeFor[m]})
         for (var k = 0; k < app.recent.length && out.length < 6; k++) out.push({t: app.recent[k].title, song: app.recent[k]})
         return out
     }
@@ -33,15 +29,13 @@ Item {
         contentHeight: col.height + 40
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+        ScrollBar.vertical: Bar { }
 
         Column {
             id: col
             x: 12; y: 20
             width: r.width - 24
             spacing: 24
-
-            Txt { x: 12; width: parent.width - 24; elide: Text.ElideRight; text: r.greeting + (r.app.profile ? ", " + r.app.profile.name : ""); color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 30; font.weight: Font.Bold; font.letterSpacing: -0.4 }
 
             // update
             Rectangle {
@@ -113,7 +107,7 @@ Item {
 
             Shelf {
                 width: parent.width
-                title: Tr.t("Daily mixes"); items: r.app.mixes
+                title: Tr.t("Made for you"); items: r.app.madeFor
                 action: r.app.mixBusy ? Tr.t("Mixing…") : Tr.t("Remix")
                 describe: function(m) { return {title: m.name, sub: m.desc, pl: m, playing: r.app.playing && r.app.context === "mix:" + m.name} }
                 onActed: if (!r.app.mixBusy) r.app.remix(true)
@@ -151,7 +145,7 @@ Item {
     component SongShelf: Shelf {
         id: ss
         width: parent ? parent.width : 0
-        describe: function(t) { return {title: t.title, sub: t.artist, thumb: t.thumb, playing: r.app.playing && r.app.cur !== null && r.app.cur.id === t.id} }
+        describe: function(t) { return {title: t.title, sub: r.app.artistText(t), thumb: t.thumb, playing: r.app.playing && r.app.cur !== null && r.app.cur.id === t.id} }
         onOpened: (t, i) => play(t, i)
         onPlayed: (t, i) => play(t, i)
         onMenu: (t, pos) => r.app.songMenuFor(t, pos)

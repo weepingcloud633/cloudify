@@ -7,7 +7,7 @@ Flickable {
     contentHeight: col.height + 140
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+    ScrollBar.vertical: Bar { }
 
     function playFrom(l, i) { if (r.app.cur && r.app.cur.id === l[i].id) r.app.toggle(); else r.app.playList(l, i) }
     readonly property string greetIcon: { var h = new Date().getHours(); return h < 5 ? "bedtime" : h < 12 ? "wb_twilight" : h < 18 ? "wb_sunny" : "nights_stay" }
@@ -21,7 +21,7 @@ Flickable {
         property string button2Icon: "file_download"
         signal pressed()
         signal pressed2()
-        width: parent.width; spacing: 14
+        width: parent.width; spacing: 12
         Item {
             width: 38; height: 38; anchors.verticalCenter: parent.verticalCenter
             ShaderEffect {
@@ -37,7 +37,7 @@ Flickable {
             Txt { anchors.centerIn: parent; text: sh.icon; color: Theme.fgPrimaryContainer; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 20 }
         }
         Txt { id: shT; text: sh.title; color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 24; font.weight: Font.Bold; anchors.verticalCenter: parent.verticalCenter }
-        Squiggle { width: Math.max(0, sh.width - 38 - shT.width - (shB.visible ? shB.width + 14 : 0) - (shB2.visible ? shB2.width + 14 : 0) - 28); anchors.verticalCenter: parent.verticalCenter }
+        Squiggle { width: Math.max(0, sh.width - 38 - shT.width - (shB.visible ? shB.width + 12 : 0) - (shB2.visible ? shB2.width + 12 : 0) - 24); anchors.verticalCenter: parent.verticalCenter }
         PillButton { id: shB2; visible: sh.button2 !== ""; text: sh.button2; icon: sh.button2Icon; onClicked: sh.pressed2() }
         PillButton { id: shB; visible: sh.button !== ""; text: sh.button; icon: sh.buttonIcon; onClicked: sh.pressed() }
     }
@@ -66,9 +66,9 @@ Flickable {
     Column {
         id: col
         x: 28
-        y: 26
+        y: 24
         width: r.width - 56
-        spacing: 22
+        spacing: 24
 
         Column {
             spacing: 8
@@ -88,7 +88,7 @@ Flickable {
             visible: r.app.update.available === true
             width: parent.width; height: 64; radius: Theme.radiusNormal; color: Theme.primaryContainer
             Row {
-                anchors.fill: parent; anchors.margins: 14; spacing: 14
+                anchors.fill: parent; anchors.margins: 16; spacing: 16
                 Txt { anchors.verticalCenter: parent.verticalCenter; text: "system_update"; color: Theme.fgPrimaryContainer; font.family: Theme.iconFont; renderType: Text.NativeRendering; font.pixelSize: 28 }
                 Column {
                     anchors.verticalCenter: parent.verticalCenter; width: parent.width - 330
@@ -125,29 +125,26 @@ Flickable {
 
             Row {
                 anchors.fill: parent
-                anchors.margins: 22
+                anchors.margins: 24
                 spacing: 24
                 Cover {
                     width: parent.height; height: parent.height
                     radius: 22
                     source: r.app.cur ? r.app.cur.thumb : ""
-                    MouseArea { anchors.fill: parent; enabled: r.app.cur !== null; cursorShape: Qt.PointingHandCursor; onClicked: r.app.immersive = true }
+                    MouseArea { anchors.fill: parent; enabled: r.app.cur !== null; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => { if (m.button === Qt.RightButton) r.app.songMenuFor(r.app.cur, mapToItem(null, m.x, m.y)); else r.app.immersive = true } }
                 }
                 Column {
                     width: parent.width - parent.height - 24
                     anchors.verticalCenter: parent.verticalCenter
                     spacing: 6
-                    Txt { text: r.app.cur ? Tr.t("NOW PLAYING") : Tr.t("NOTHING PLAYING"); color: Theme.primary; font.family: Theme.bodyFont; font.pixelSize: 12; font.weight: Font.Bold; font.letterSpacing: 1.4 }
+                    Txt { text: r.app.cur ? Tr.t("Now playing") : Tr.t("Nothing playing"); color: Theme.primary; font.family: Theme.bodyFont; font.pixelSize: 13; font.weight: Font.DemiBold }
                     Txt {
                         text: r.app.cur ? r.app.cur.title : Tr.t("Search for a song")
                         color: Theme.fg; font.family: Theme.headFont; font.pixelSize: 32; font.weight: Font.Bold
                         elide: Text.ElideRight; width: parent.width
                     }
-                    Txt {
-                        id: heroArtist
-                        text: r.app.cur ? r.app.cur.artist : Tr.t("Your next favourite is a search away"); color: ham.containsMouse ? Theme.fg : Theme.fgVariant; font.underline: ham.containsMouse; font.family: Theme.bodyFont; font.pixelSize: 17; elide: Text.ElideRight; width: parent.width
-                        MouseArea { id: ham; width: Math.min(heroArtist.implicitWidth, heroArtist.width); height: parent.height; enabled: r.app.cur !== null && r.app.cur.id.indexOf("local:") !== 0; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.goToArtist(r.app.cur.artist) }
-                    }
+                    Artists { visible: r.app.cur !== null; width: parent.width; app: r.app; song: r.app.cur; font.pixelSize: 17 }
+                    Txt { visible: r.app.cur === null; width: parent.width; elide: Text.ElideRight; text: Tr.t("Your next favourite is a search away"); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 17 }
                     Txt { visible: r.app.cur !== null && (r.app.cur.album || "") !== ""; text: r.app.cur && r.app.cur.album ? r.app.cur.album : ""; color: Qt.rgba(Theme.fgVariant.r, Theme.fgVariant.g, Theme.fgVariant.b, 0.6); font.family: Theme.bodyFont; font.pixelSize: 14; elide: Text.ElideRight; width: parent.width }
                     Item { width: 1; height: 8 }
                     Row {
@@ -159,7 +156,7 @@ Flickable {
                         }
                         Txt { text: r.app.loading ? Tr.t("Loading…") : (r.app.playing ? Tr.t("Pause") : Tr.t("Play")); color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.Medium; anchors.verticalCenter: parent.verticalCenter; elide: Text.ElideRight; width: Math.min(implicitWidth, 260) }
                         PillButton { visible: r.app.cur !== null; text: Tr.t("Start radio"); icon: Theme.radio; anchors.verticalCenter: parent.verticalCenter; onClicked: r.app.startRadio(r.app.cur) }
-                        IconButton { id: heroMore; visible: r.app.cur !== null; icon: "more_horiz"; tip: Tr.t("More options"); anchors.verticalCenter: parent.verticalCenter; onClicked: r.app.songMenuFor(r.app.cur, heroMore.mapToItem(null, 0, heroMore.height)) }
+                        IconButton { id: heroMore; visible: r.app.cur !== null; icon: "more_horiz"; tip: Tr.t("More options"); anchors.verticalCenter: parent.verticalCenter; onClicked: r.app.songMenuFor(r.app.cur, r.app.under(heroMore)) }
                     }
                     WaveSeek {
                         width: parent.width
@@ -208,12 +205,12 @@ Flickable {
 
         // daily mixes
         Column {
-            visible: r.app.mixes.length > 0 || r.app.mixNote !== ""
+            visible: r.app.madeFor.length > 0 || r.app.mixNote !== ""
             width: parent.width; spacing: 12
-            SectionHead { icon: "auto_awesome"; title: Tr.t("Daily mixes"); button: r.app.mixes.length > 0 ? (r.app.mixBusy ? Tr.t("Mixing…") : Tr.t("Remix")) : ""; buttonIcon: "shuffle"; onPressed: if (!r.app.mixBusy) r.app.remix(true) }
+            SectionHead { icon: "queue_music"; title: Tr.t("Made for you"); button: r.app.mixes.length > 0 ? (r.app.mixBusy ? Tr.t("Mixing…") : Tr.t("Remix")) : ""; buttonIcon: "shuffle"; onPressed: if (!r.app.mixBusy) r.app.remix(true) }
             Txt { visible: r.app.mixes.length === 0; text: r.app.mixNote; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 14 }
             Shelf {
-                bare: true; x: -12; width: parent.width + 24; items: r.app.mixes; cardWidth: 200; artRadius: 22
+                bare: true; x: -12; width: parent.width + 24; items: r.app.madeFor; cardWidth: 200; artRadius: 22
                 describe: function(m) { return {title: m.name, sub: m.desc, pl: m, playing: r.app.playing && r.app.context === "mix:" + m.name} }
                 onOpened: m => r.app.openMix(m)
                 onPlayed: m => r.app.context === "mix:" + m.name ? r.app.toggle() : r.app.playAll(m.tracks, "mix:" + m.name)
@@ -227,7 +224,7 @@ Flickable {
             SectionHead { icon: "radio"; title: Tr.t("Because you listened to ") + r.app.similarArtist }
             Shelf {
                 bare: true; x: -12; width: parent.width + 24; items: r.app.similarItems; cardWidth: 174; artRadius: 22
-                describe: function(s) { return {title: s.title, sub: s.artist, thumb: s.thumb, playing: r.app.playing && r.app.cur !== null && r.app.cur.id === s.id} }
+                describe: function(s) { return {title: s.title, sub: r.app.artistText(s), thumb: s.thumb, playing: r.app.playing && r.app.cur !== null && r.app.cur.id === s.id} }
                 onOpened: (s, i) => r.playFrom(items, i)
                 onPlayed: (s, i) => r.playFrom(items, i)
                 onMenu: (s, pos) => r.app.songMenuFor(s, pos)
@@ -241,7 +238,7 @@ Flickable {
             SectionHead { icon: "history"; title: Tr.t("Recently played") }
             Shelf {
                 bare: true; x: -12; width: parent.width + 24; items: r.app.recent; cardWidth: 174; artRadius: 22
-                describe: function(s) { return {title: s.title, sub: s.artist, thumb: s.thumb, playing: r.app.playing && r.app.cur !== null && r.app.cur.id === s.id} }
+                describe: function(s) { return {title: s.title, sub: r.app.artistText(s), thumb: s.thumb, playing: r.app.playing && r.app.cur !== null && r.app.cur.id === s.id} }
                 onOpened: (s, i) => r.playFrom(items, i)
                 onPlayed: (s, i) => r.playFrom(items, i)
                 onMenu: (s, pos) => r.app.songMenuFor(s, pos)

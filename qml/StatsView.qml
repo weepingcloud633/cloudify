@@ -8,7 +8,7 @@ Flickable {
     contentHeight: col.height + 150
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: ScrollBar { contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.outline; opacity: 0.6 } }
+    ScrollBar.vertical: Bar { }
 
     function load() { s = JSON.parse(app.api.stats()) }
     Component.onCompleted: load()
@@ -97,7 +97,7 @@ Flickable {
                         Column {
                             anchors.left: sc.right; anchors.leftMargin: 12; anchors.right: pc.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
                             Txt { width: parent.width; text: modelData.title; elide: Text.ElideRight; color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 14; font.weight: Font.DemiBold }
-                            Txt { width: parent.width; text: modelData.artist; elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
+                            Txt { width: parent.width; text: r.app.artistText(modelData); elide: Text.ElideRight; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12 }
                         }
                         Txt { id: pc; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: modelData.plays + "×"; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 13 }
                         MouseArea { id: sma; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.playList(r.s.songs, index) }

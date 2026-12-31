@@ -23,18 +23,18 @@ Item {
         anchors.rightMargin: 16
         spacing: 4
 
-        IconButton { visible: r.width > 640; icon: "shuffle"; iconSize: 19; dot: true; tip: Tr.t("Shuffle"); active: r.app.shuffle; onClicked: r.app.shuffle = !r.app.shuffle }
+        IconButton { visible: r.width > 640; icon: r.app.shuffleIcon; iconSize: 20; dot: true; tip: r.app.shuffleTip; active: r.app.shuffle; onClicked: r.app.cycleShuffle() }
         IconButton { icon: Theme.prev; iconSize: 22; tip: Tr.t("Previous"); onClicked: r.app.prev() }
         WavyButton { Layout.preferredWidth: 52; Layout.preferredHeight: 52; icon: r.app.playing ? Theme.pause : Theme.play; onClicked: r.app.toggle() }
         IconButton { icon: Theme.next; iconSize: 22; tip: Tr.t("Next"); onClicked: r.app.next() }
-        IconButton { visible: r.width > 640; icon: r.app.repeat === 2 ? "repeat_one" : "repeat"; iconSize: 19; dot: true; active: r.app.repeat > 0; tip: r.app.repeat === 2 ? Tr.t("Repeating this song") : (r.app.repeat === 1 ? Tr.t("Repeating all") : Tr.t("Repeat")); onClicked: r.app.repeat = (r.app.repeat + 1) % 3 }
+        IconButton { visible: r.width > 640; icon: r.app.repeat === 2 ? "repeat_one" : "repeat"; iconSize: 20; dot: true; active: r.app.repeat > 0; tip: r.app.repeat === 2 ? Tr.t("Repeating this song") : (r.app.repeat === 1 ? Tr.t("Repeating all") : Tr.t("Repeat")); onClicked: r.app.repeat = (r.app.repeat + 1) % 3 }
         Item { visible: r.width > 560; Layout.preferredWidth: 10 }
 
         Item {
-            Layout.preferredWidth: 190
+            Layout.preferredWidth: Math.max(190, Math.min(300, r.width * 0.26))
             Layout.minimumWidth: 110
             Layout.fillHeight: true
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: r.expand() }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; acceptedButtons: Qt.LeftButton | Qt.RightButton; onClicked: m => { if (m.button !== Qt.RightButton) r.expand(); else if (r.app.cur) r.app.songMenuFor(r.app.cur, mapToItem(null, m.x, m.y)) } }
             RowLayout {
                 anchors.fill: parent
                 spacing: 12
@@ -43,11 +43,8 @@ Item {
                     Layout.fillWidth: true
                     spacing: 1
                     Txt { Layout.fillWidth: true; text: r.app.cur ? r.app.cur.title : Tr.t("Nothing playing"); color: Theme.fg; font.family: Theme.bodyFont; font.pixelSize: 15; font.weight: Font.DemiBold; elide: Text.ElideRight }
-                    Txt {
-                        id: ar
-                        Layout.fillWidth: true; text: r.app.loading ? Tr.t("Loading…") : (r.app.cur ? r.app.cur.artist : ""); color: r.app.loading ? Theme.primary : (arMa.containsMouse ? Theme.fg : Theme.fgVariant); font.underline: arMa.containsMouse; font.family: Theme.bodyFont; font.pixelSize: 13; elide: Text.ElideRight
-                        MouseArea { id: arMa; width: Math.min(ar.implicitWidth, ar.width); height: parent.height; enabled: !r.app.loading && r.app.cur !== null && r.app.cur.id.indexOf("local:") !== 0; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: r.app.goToArtist(r.app.cur.artist) }
-                    }
+                    Artists { visible: !r.app.loading; Layout.fillWidth: true; app: r.app; song: r.app.cur }
+                    Txt { visible: r.app.loading; text: Tr.t("Loading…"); color: Theme.primary; font.family: Theme.bodyFont; font.pixelSize: 13 }
                 }
             }
         }
@@ -59,7 +56,8 @@ Item {
             position: r.app.position; duration: r.app.duration; playing: r.app.playing
             onSeeked: ms => r.app.seek(ms)
         }
-        Txt { visible: r.width > 560; text: r.app.fmt(r.app.duration / 1000); color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12; Layout.preferredWidth: 36 }
+        Txt { visible: r.width > 560; text: r.app.endText; color: Theme.fgVariant; font.family: Theme.bodyFont; font.pixelSize: 12; Layout.preferredWidth: 36
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: r.app.timeLeft = !r.app.timeLeft } }
 
         IconButton {
             readonly property bool liked: r.app.cur !== null && r.app.isLiked(r.app.cur.id)

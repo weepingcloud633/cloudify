@@ -1,8 +1,7 @@
 //! Offline analysis: 30 frames per second of 48 log-spaced levels.
 use rustfft::{num_complex::Complex, FftPlanner};
-use std::collections::HashMap;
 use std::fs::File;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use symphonia::core::{
     audio::SampleBuffer, codecs::DecoderOptions, formats::FormatOptions, io::MediaSourceStream,
     meta::MetadataOptions, probe::Hint,
@@ -12,41 +11,52 @@ pub const BANDS: usize = 48;
 const FPS: f64 = 30.0;
 const WIN: usize = 4096;
 
-type Frames = Arc<Vec<[u8; BANDS]>>;
-static DONE: Mutex<Option<HashMap<String, Frames>>> = Mutex::new(None);
-static BUSY: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+type Frames = Vec<[u8; BANDS]>;
+// only the song on screen: about 1.4 KB per second of audio
+static DONE: Mutex<Option<(String, Frames)>> = Mutex::new(None);
+static WANTED: Mutex<String> = Mutex::new(String::new());
 
-pub fn has(vid: &str) -> bool {
-    DONE.lock().unwrap().as_ref().is_some_and(|m| m.contains_key(vid))
+/// false if it is there already or being made
+pub fn want(vid: &str) -> bool {
+    let mut w = WANTED.lock().unwrap();
+    if *w == vid {
+        return false;
+    }
+    *w = vid.to_string();
+    *DONE.lock().unwrap() = None;
+    !vid.is_empty()
+}
+
+fn wanted(vid: &str) -> bool {
+    *WANTED.lock().unwrap() == vid
 }
 
 pub fn at(vid: &str, ms: i64) -> Option<[u8; BANDS]> {
     let m = DONE.lock().unwrap();
-    let f = m.as_ref()?.get(vid)?;
+    let (_, f) = m.as_ref().filter(|(v, _)| v == vid)?;
     let i = ((ms.max(0) as f64) / 1000.0 * FPS) as usize;
     f.get(i.min(f.len().saturating_sub(1))).copied()
 }
 
 pub fn ensure(vid: &str, path: &std::path::Path) {
-    if has(vid) {
+    if !wanted(vid) {
         return;
     }
-    if !BUSY.lock().unwrap().get_or_insert_with(Default::default).insert(vid.to_string()) {
-        return;
-    }
-    let frames = analyse(path);
-    BUSY.lock().unwrap().as_mut().map(|b| b.remove(vid));
-    if let Ok(f) = frames {
-        let mut m = DONE.lock().unwrap();
-        let map = m.get_or_insert_with(Default::default);
-        if map.len() > 40 {
-            map.clear(); // about 3 KB per second of audio
+    match analyse(path, || wanted(vid)) {
+        Ok(f) if wanted(vid) => *DONE.lock().unwrap() = Some((vid.to_string(), f)),
+        Ok(_) => {}
+        Err(e) => {
+            crate::paths::log(&format!("no levels for {vid}: {e}"));
+            // a later request may try again
+            let mut w = WANTED.lock().unwrap();
+            if *w == vid {
+                w.clear();
+            }
         }
-        map.insert(vid.to_string(), Arc::new(f));
     }
 }
 
-fn analyse(path: &std::path::Path) -> Result<Vec<[u8; BANDS]>, String> {
+fn analyse(path: &std::path::Path, go_on: impl Fn() -> bool) -> Result<Frames, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let mss = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
@@ -82,6 +92,9 @@ fn analyse(path: &std::path::Path) -> Result<Vec<[u8; BANDS]>, String> {
         };
         if pkt.track_id() != track.id {
             continue;
+        }
+        if frames.len() % 64 == 0 && !go_on() {
+            return Err("not needed any more".into());
         }
         let Ok(decoded) = dec.decode(&pkt) else { continue };
         let spec = *decoded.spec();
@@ -126,10 +139,15 @@ fn analyse(path: &std::path::Path) -> Result<Vec<[u8; BANDS]>, String> {
         return Err("no audio decoded".into());
     }
     // stretched per track, so quiet songs fill the bars too
-    let mut all: Vec<u8> = frames.iter().flat_map(|r| r.iter().copied()).collect();
-    all.sort_unstable();
-    let lo = all[all.len() * 5 / 100] as f32;
-    let hi = (all[all.len() * 99 / 100] as f32).max(lo + 20.0);
+    let mut count = [0usize; 256];
+    frames.iter().flatten().for_each(|v| count[*v as usize] += 1);
+    let total = frames.len() * BANDS;
+    let level = |pct: usize| {
+        let mut left = total * pct / 100;
+        count.iter().position(|c| if left < *c { true } else { left -= c; false }).unwrap_or(255) as f32
+    };
+    let lo = level(5);
+    let hi = level(99).max(lo + 20.0);
     for row in frames.iter_mut() {
         for v in row.iter_mut() {
             let n = ((*v as f32 - lo) / (hi - lo)).clamp(0.0, 1.0);

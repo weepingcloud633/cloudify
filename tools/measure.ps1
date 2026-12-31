@@ -4,7 +4,7 @@ if ($Backend) { $env:QT_MEDIA_BACKEND = $Backend }
 function Mem($id) {
     $p = Get-Process -Id $id
     $s = (Get-Counter "\Process V2(*)\Working Set - Private" -ErrorAction SilentlyContinue).CounterSamples |
-        Where-Object { $_.InstanceName -like "*cloud-music*" -and $_.InstanceName -like "*:$id" } | Select-Object -First 1
+        Where-Object { $_.InstanceName -like "*cloudify*" -and $_.InstanceName -like "*:$id" } | Select-Object -First 1
     $pw = if ($s) { [math]::Round($s.CookedValue / 1MB) } else { -1 }
     $c0 = $p.TotalProcessorTime.TotalSeconds; Start-Sleep 5; $p.Refresh()
     $cpu = [math]::Round(($p.TotalProcessorTime.TotalSeconds - $c0) / 5 * 100, 1)

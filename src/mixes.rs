@@ -46,7 +46,11 @@ pub fn cached() -> Option<Value> {
     Some(v)
 }
 
-fn lead_artist(t: &Value) -> String {
+pub fn lead_artist(t: &Value) -> String {
+    // "Tyler, The Creator" is one name
+    if let Some(n) = t["artists"][0]["name"].as_str() {
+        return n.to_string();
+    }
     let a = t["artist"].as_str().unwrap_or("");
     a.split([',', '&']).next().unwrap_or(a).trim().to_string()
 }
@@ -206,7 +210,7 @@ pub fn generate(force: bool) -> Result<Value, String> {
             if id.is_empty() || !seen.insert(id.clone()) || (used.contains(&id) && tracks.len() > 16) {
                 continue;
             }
-            tracks.push(json!({"id": id, "title": t["title"], "artist": t["artist"], "album": t["album"], "dur": t["dur"], "thumb": t["thumb"]}));
+            tracks.push(library::slim(&t));
         }
         pool.extend(fresh);
         let tracks = spread(tracks, 4, 3);
@@ -250,7 +254,7 @@ pub fn generate(force: bool) -> Result<Value, String> {
             let mut d: Vec<Value> = pool
                 .into_iter()
                 .filter(|s| s["id"].as_str().is_some_and(|i| !i.is_empty() && !known.contains(i) && !dis.contains(i) && seen.insert(i.to_string())))
-                .map(|s| json!({"id": s["id"], "title": s["title"], "artist": s["artist"], "album": s["album"], "dur": s["dur"], "thumb": s["thumb"]}))
+                .map(|s| library::slim(&s))
                 .collect();
             rng.shuffle(&mut d);
             let mut d = spread(d, 2, 4);
